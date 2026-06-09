@@ -2148,14 +2148,15 @@ static int rga3_set_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 
 	if (master_mode_en) {
 		/* master mode */
-		sys_ctrl = s_RGA3_SYS_CTRL_CMD_MODE(1);
+		sys_ctrl = s_RGA3_SYS_CTRL_CMD_MODE(1) | m_RGA3_SYS_CTRL_FRMEND_AUTO_RSTN_EN;
 
 		rga_write(job->cmd_buf->dma_addr, RGA3_CMD_ADDR, scheduler);
 		rga_write(sys_ctrl, RGA3_SYS_CTRL, scheduler);
 		rga_write(m_RGA3_CMD_CTRL_CMD_LINE_ST_P, RGA3_CMD_CTRL, scheduler);
 	} else {
 		/* slave mode */
-		sys_ctrl = s_RGA3_SYS_CTRL_CMD_MODE(0) | m_RGA3_SYS_CTRL_RGA_SART;
+		sys_ctrl = s_RGA3_SYS_CTRL_CMD_MODE(0) | m_RGA3_SYS_CTRL_FRMEND_AUTO_RSTN_EN |
+			   m_RGA3_SYS_CTRL_RGA_SART;
 
 		for (i = 0; i < scheduler->data->cmd_reg_size; i++)
 			rga_write(cmd[i], 0x100 + i * 4, scheduler);
