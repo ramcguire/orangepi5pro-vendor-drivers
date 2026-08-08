@@ -24,4 +24,9 @@ config ROCKCHIP_MPP_RKVDEC2
 	  Bind the two RK3588 VDPU381 decoder cores and their CCU through
 	  the MPP request ABI. This conflicts with VIDEO_ROCKCHIP_VDEC.
 
+config ROCKCHIP_MPP_RKVENC2
+	bool "RK3588 MPP RKVENC2 encoder"
+	help
+	  Bind both RK3588 RKVENC2 cores through the MPP request ABI.
+
 endif
