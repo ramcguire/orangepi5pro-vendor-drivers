@@ -18,4 +18,10 @@ config ROCKCHIP_MPP_PROC_FS
 	help
 	  Expose read-only MPP service diagnostics in procfs.
 
+config ROCKCHIP_MPP_RKVDEC2
+	bool "RK3588 MPP RKVDEC2 decoder"
+	help
+	  Bind the two RK3588 VDPU381 decoder cores and their CCU through
+	  the MPP request ABI. This conflicts with VIDEO_ROCKCHIP_VDEC.
+
 endif
