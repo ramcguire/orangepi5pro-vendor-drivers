@@ -1277,6 +1277,8 @@ static const struct of_device_id rga3_dt_ids[] = {
 	{},
 };
 
+MODULE_DEVICE_TABLE(of, rga3_dt_ids);
+
 static const struct of_device_id rga2_dt_ids[] = {
 	{
 	 .compatible = "rockchip,rga2",
@@ -1289,6 +1291,7 @@ static const struct of_device_id rga2_dt_ids[] = {
 	},
 	{},
 };
+MODULE_DEVICE_TABLE(of, rga2_dt_ids);
 
 static int init_scheduler(struct rga_scheduler_t *scheduler,
 			  struct device *dev,
@@ -1331,6 +1334,18 @@ static int init_scheduler(struct rga_scheduler_t *scheduler,
 
 	scheduler->ops = match_data->ops;
 	scheduler->dev = dev;
+
+	/*
+	 * rga_dma_map_sgt() programs only the first segment's IOVA, and without
+	 * dma_parms dma_map_sg() merges at most 64 KiB into one segment: past
+	 * that, the core's MMU faults mid-job.
+	 */
+	if (!dev->dma_parms)
+		dev->dma_parms = devm_kzalloc(dev, sizeof(*dev->dma_parms), GFP_KERNEL);
+	if (dev->dma_parms)
+		dma_set_max_seg_size(dev, UINT_MAX);
+	else
+		dev_warn(dev, "failed to allocate dma_parms; virt-addr buffers over 64KiB may fault\n");
 
 	spin_lock_init(&scheduler->irq_lock);
 	INIT_LIST_HEAD(&scheduler->todo_list);

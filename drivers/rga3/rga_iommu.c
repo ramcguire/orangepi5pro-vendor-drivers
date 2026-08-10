@@ -219,7 +219,8 @@ void rga_mmu_base_free(struct rga_mmu_base **mmu_base)
 	*mmu_base = NULL;
 }
 
-static int rga_iommu_intr_fault_handler(struct iommu_domain *iommu, struct device *iommu_dev,
+static int __maybe_unused rga_iommu_intr_fault_handler(struct iommu_domain *iommu,
+					struct device *iommu_dev,
 					unsigned long iova, int status, void *arg)
 {
 	struct rga_scheduler_t *scheduler = (struct rga_scheduler_t *)arg;
@@ -336,9 +337,16 @@ int rga_iommu_bind(void)
 			if (main_iommu == NULL) {
 				main_iommu = scheduler->iommu_info;
 				main_iommu_index = i;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 				iommu_set_fault_handler(main_iommu->domain,
 							rga_iommu_intr_fault_handler,
 							(void *)scheduler);
+#else
+				/*
+				 * Not iommu_set_fault_handler(): on 6.18 the
+				 * default domain has a cookie, so it only WARNs.
+				 */
+#endif
 			} else {
 				scheduler->iommu_info->domain = main_iommu->domain;
 				scheduler->iommu_info->default_dev = main_iommu->default_dev;

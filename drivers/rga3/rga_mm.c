@@ -32,6 +32,7 @@ static void rga_current_mm_read_unlock(struct mm_struct *mm)
 #endif
 }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 static int rga_get_user_pages_from_vma(struct page **pages, unsigned long Memory,
 				       uint32_t pageCount, struct mm_struct *current_mm)
 {
@@ -110,6 +111,7 @@ static int rga_get_user_pages_from_vma(struct page **pages, unsigned long Memory
 
 	return ret;
 }
+#endif
 
 static int rga_get_user_pages(struct page **pages, unsigned long Memory,
 			      uint32_t pageCount, int writeFlag,
@@ -148,7 +150,11 @@ static int rga_get_user_pages(struct page **pages, unsigned long Memory,
 			for (i = 0; i < result; i++)
 				put_page(pages[i]);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+		ret = result < 0 ? result : -EFAULT;
+#else
 		ret = rga_get_user_pages_from_vma(pages, Memory, pageCount, current_mm);
+#endif
 		if (ret < 0 && result > 0) {
 			rga_err("Only get buffer %d byte from user pages, but current image required %d byte\n",
 				(int)(result * PAGE_SIZE), (int)(pageCount * PAGE_SIZE));
@@ -618,8 +624,22 @@ static int rga_mm_map_virt_addr(struct rga_external_buffer *external_buffer,
 		goto free_dma_buffer;
 	}
 
-	if (scheduler->data->mmu == RGA_IOMMU)
+	if (scheduler->data->mmu == RGA_IOMMU) {
+		/*
+		 * IOMMU-type cores take one base address per plane, but a buffer can
+		 * still map as several IOVA runs, even with an unbounded segment size:
+		 * refuse it, or the core faults past the first.
+		 */
+		if (sgt->nents > 1) {
+			rga_err("%s core[%d] rejecting virt-addr buffer va = 0x%lx: dma_map_sg produced %d non-mergeable segments (orig_nents = %d), cannot be given one hardware base address\n",
+				__func__, scheduler->core,
+				(unsigned long)virt_addr->addr, sgt->nents, sgt->orig_nents);
+			ret = -EOPNOTSUPP;
+			goto unmap_dma_buffer;
+		}
+
 		buffer->iova = buffer->dma_addr;
+	}
 
 	internal_buffer->virt_addr = virt_addr;
 	internal_buffer->dma_buffer = buffer;
@@ -630,6 +650,8 @@ static int rga_mm_map_virt_addr(struct rga_external_buffer *external_buffer,
 
 	return 0;
 
+unmap_dma_buffer:
+	rga_dma_unmap_sgt(buffer);
 free_dma_buffer:
 	kfree(buffer);
 free_sgt:
