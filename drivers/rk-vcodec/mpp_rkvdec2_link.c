@@ -1501,6 +1501,8 @@ void rkvdec2_link_session_deinit(struct mpp_session *session)
 #define RKVDEC2_CCU_TIMEOUT_20MS	(0xefffff)
 #define RKVDEC2_CCU_TIMEOUT_50MS	(0x2cfffff)
 #define RKVDEC2_CCU_TIMEOUT_100MS	(0x4ffffff)
+/* >=4K linked tasks: 0x59fffff is 120 ms at the 786.432 MHz ACLK. */
+#define RKVDEC2_CCU_TIMEOUT_120MS	(0x59fffff)
 
 static u32 rkvdec2_ccu_get_timeout_threshold(struct rkvdec2_task *task)
 {
@@ -1511,7 +1513,7 @@ static u32 rkvdec2_ccu_get_timeout_threshold(struct rkvdec2_task *task)
 	else if (pixels < RKVDEC2_4K_PIXELS)
 		return RKVDEC2_CCU_TIMEOUT_50MS;
 	else
-		return RKVDEC2_CCU_TIMEOUT_100MS;
+		return RKVDEC2_CCU_TIMEOUT_120MS;
 }
 
 int rkvdec2_attach_ccu(struct device *dev, struct rkvdec2_dev *dec)
