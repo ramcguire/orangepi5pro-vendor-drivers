@@ -232,6 +232,11 @@ struct rga_internal_buffer {
 
 	struct kref refcount;
 	struct rga_session *session;
+	/*
+	 * opi5: imports not yet released, under mm->lock.
+	 * Release drops only these, never the references jobs hold.
+	 */
+	int import_count;
 
 	/* The scheduler of the mapping */
 	struct rga_scheduler_t *scheduler;
@@ -251,6 +256,12 @@ struct rga_session {
 	bool release;
 	struct rw_semaphore release_rwsem;
 	struct kref refcount;
+	/*
+	 * opi5: may use physical addresses (the opener had
+	 * CAP_SYS_RAWIO, or a kernel caller).  RGA maps them as given, so
+	 * otherwise any client could make the RGA read or write any memory.
+	 */
+	bool allow_phys;
 };
 
 struct rga_job_buffer {
@@ -399,6 +410,8 @@ struct rga_request {
 	uint8_t mpi_config_flags;
 	int id;
 	struct rga_session *session;
+	/* opi5: the id's reference was dropped (cancel or exit) */
+	bool id_released;
 
 	spinlock_t lock;
 	struct kref refcount;

@@ -836,8 +836,11 @@ static void rga_request_release_abort(struct rga_request *request, int err_code)
 	rga_dma_fence_signal(request->release_fence, err_code);
 
 	mutex_lock(&request_manager->lock);
-	/* current submit request put */
-	rga_request_put(request);
+	/* current submit request put: the id's reference (opi5: once) */
+	if (!request->id_released) {
+		request->id_released = true;
+		rga_request_put(request);
+	}
 	mutex_unlock(&request_manager->lock);
 }
 
@@ -856,9 +859,10 @@ void rga_request_session_destroy_abort(struct rga_session *session)
 	mutex_lock(&request_manager->lock);
 
 	idr_for_each_entry(&request_manager->request_idr, request, request_id) {
-		if (session == request->session) {
+		if (session == request->session && !request->id_released) {
 			rga_req_err(request, "destroy when the user exits, current refcount = %d\n",
 				kref_read(&request->refcount));
+			request->id_released = true;
 			rga_request_put(request);
 		}
 	}
@@ -1053,9 +1057,16 @@ int rga_request_release_signal(struct rga_scheduler_t *scheduler, struct rga_job
 		if (DEBUGGER_EN(MSG))
 			rga_job_log(job, "finished %d failed %d\n", finished_count, failed_count);
 
-		/* current submit request put */
+		/*
+		 * current submit request put: the id's reference.  opi5:
+		 * cancel, exit and finishing each dropped it;
+		 * only the first may.
+		 */
 		mutex_lock(&request_manager->lock);
-		rga_request_put(request);
+		if (!request->id_released) {
+			request->id_released = true;
+			rga_request_put(request);
+		}
 		mutex_unlock(&request_manager->lock);
 	}
 
@@ -1085,7 +1096,8 @@ int rga_request_release_signal(struct rga_scheduler_t *scheduler, struct rga_job
 	return 0;
 }
 
-struct rga_request *rga_request_config(struct rga_user_request *user_request)
+struct rga_request *rga_request_config(struct rga_user_request *user_request,
+				       struct rga_session *session)
 {
 	int ret;
 	unsigned long flags;
@@ -1104,6 +1116,13 @@ struct rga_request *rga_request_config(struct rga_user_request *user_request)
 	request = rga_request_lookup(request_manager, user_request->id);
 	if (IS_ERR_OR_NULL(request)) {
 		rga_err("can not find request from id[%d]", user_request->id);
+		mutex_unlock(&request_manager->lock);
+		return ERR_PTR(-EINVAL);
+	}
+
+	/* opi5: request ids are global; use only our own */
+	if (request->session != session || request->id_released) {
+		rga_err("request id[%d] is not this session's", user_request->id);
 		mutex_unlock(&request_manager->lock);
 		return ERR_PTR(-EINVAL);
 	}

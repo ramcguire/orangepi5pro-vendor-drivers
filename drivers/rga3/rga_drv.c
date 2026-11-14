@@ -243,11 +243,11 @@ int rga_mpi_commit(struct rga_mpi_job_t *mpi_job)
 
 err_put_request:
 	if ((mpi_job->dma_buf_src0 != NULL) && (mpi_cmd.src.yrgb_addr > 0))
-		rga_mm_release_buffer(mpi_cmd.src.yrgb_addr);
+		rga_mm_release_buffer(mpi_cmd.src.yrgb_addr, request->session);
 	if ((mpi_job->dma_buf_src1 != NULL) && (mpi_cmd.pat.yrgb_addr > 0))
-		rga_mm_release_buffer(mpi_cmd.pat.yrgb_addr);
+		rga_mm_release_buffer(mpi_cmd.pat.yrgb_addr, request->session);
 	if ((mpi_job->dma_buf_dst != NULL) && (mpi_cmd.dst.yrgb_addr > 0))
-		rga_mm_release_buffer(mpi_cmd.dst.yrgb_addr);
+		rga_mm_release_buffer(mpi_cmd.dst.yrgb_addr, request->session);
 
 err_release_rwsem:
 	up_read(&request->session->release_rwsem);
@@ -272,6 +272,7 @@ int rga_kernel_commit(struct rga_req *cmd)
 	session = rga_session_init();
 	if (IS_ERR(session))
 		return PTR_ERR(session);
+	session->allow_phys = true;	/* opi5: kernel caller */
 
 	down_read(&session->release_rwsem);
 
@@ -655,6 +656,20 @@ static long rga_ioctl_import_buffer(unsigned long arg, struct rga_session *sessi
 		goto err_free_external_buffer;
 	}
 
+	/*
+	 * opi5: RGA_DMA_BUFFER_PTR's memory is a kernel
+	 * struct dma_buf pointer, for in-kernel callers (rga_mpi_commit).
+	 * From userspace it was attached and mapped as given.  Check every
+	 * buffer before importing any, so a refusal leaves nothing imported.
+	 */
+	for (i = 0; i < buffer_pool.size; i++) {
+		if (external_buffer[i].type == RGA_DMA_BUFFER_PTR) {
+			rga_err("buffer[%d] dma_buf pointer refused from userspace\n", i);
+			ret = -EINVAL;
+			goto err_free_external_buffer;
+		}
+	}
+
 	for (i = 0; i < buffer_pool.size; i++) {
 		if (DEBUGGER_EN(MSG)) {
 			rga_log("import buffer info:\n");
@@ -688,7 +703,7 @@ err_free_external_buffer:
 	return ret;
 }
 
-static long rga_ioctl_release_buffer(unsigned long arg)
+static long rga_ioctl_release_buffer(unsigned long arg, struct rga_session *session)
 {
 	int i;
 	int ret = 0;
@@ -733,7 +748,7 @@ static long rga_ioctl_release_buffer(unsigned long arg)
 		if (DEBUGGER_EN(MSG))
 			rga_log("release buffer handle[%d]\n", external_buffer[i].handle);
 
-		ret = rga_mm_release_buffer(external_buffer[i].handle);
+		ret = rga_mm_release_buffer(external_buffer[i].handle, session);
 		if (ret < 0) {
 			rga_err("buffer[%d] mm release buffer failed! handle = %d\n",
 			       i, external_buffer[i].handle);
@@ -767,7 +782,8 @@ static long rga_ioctl_request_create(unsigned long arg, struct rga_session *sess
 	return 0;
 }
 
-static long rga_ioctl_request_submit(unsigned long arg, bool run_enbale)
+static long rga_ioctl_request_submit(unsigned long arg, bool run_enbale,
+				     struct rga_session *session)
 {
 	int ret = 0;
 	struct rga_pending_request_manager *request_manager = NULL;
@@ -792,7 +808,7 @@ static long rga_ioctl_request_submit(unsigned long arg, bool run_enbale)
 	if (DEBUGGER_EN(MSG))
 		rga_log("config request id = %d", user_request.id);
 
-	request = rga_request_config(&user_request);
+	request = rga_request_config(&user_request, session);
 	if (IS_ERR_OR_NULL(request)) {
 		rga_err("request[%d] config failed!\n", user_request.id);
 		return -EFAULT;
@@ -822,7 +838,7 @@ static long rga_ioctl_request_submit(unsigned long arg, bool run_enbale)
 	return 0;
 }
 
-static long rga_ioctl_request_cancel(unsigned long arg)
+static long rga_ioctl_request_cancel(unsigned long arg, struct rga_session *session)
 {
 	uint32_t id;
 	struct rga_pending_request_manager *request_manager;
@@ -851,6 +867,17 @@ static long rga_ioctl_request_cancel(unsigned long arg)
 		return -EINVAL;
 	}
 
+	/*
+	 * opi5: cancel drops the id's reference.  Another
+	 * session's cancel, a second cancel, or a cancel before exit (which
+	 * drops it again) freed a request a job still used.
+	 */
+	if (request->session != session || request->id_released) {
+		rga_err("request id[%d] is not this session's to cancel", id);
+		mutex_unlock(&request_manager->lock);
+		return -EINVAL;
+	}
+	request->id_released = true;
 	rga_request_put(request);
 
 	mutex_unlock(&request_manager->lock);
@@ -886,7 +913,7 @@ static long rga_ioctl_blit(unsigned long arg, uint32_t cmd, struct rga_session *
 		goto err_free_request_by_id;
 	}
 
-	request = rga_request_config(&user_request);
+	request = rga_request_config(&user_request, session);
 	if (IS_ERR(request)) {
 		rga_err("ID[%d]: config failed!\n", user_request.id);
 		ret = -EFAULT;
@@ -1068,7 +1095,7 @@ static long rga_ioctl(struct file *file, uint32_t cmd, unsigned long arg)
 	case RGA_IOC_RELEASE_BUFFER:
 		rga_power_enable_all();
 
-		ret = rga_ioctl_release_buffer(arg);
+		ret = rga_ioctl_release_buffer(arg, session);
 
 		rga_power_disable_all();
 
@@ -1080,17 +1107,17 @@ static long rga_ioctl(struct file *file, uint32_t cmd, unsigned long arg)
 		break;
 
 	case RGA_IOC_REQUEST_SUBMIT:
-		ret = rga_ioctl_request_submit(arg, true);
+		ret = rga_ioctl_request_submit(arg, true, session);
 
 		break;
 
 	case RGA_IOC_REQUEST_CONFIG:
-		ret = rga_ioctl_request_submit(arg, false);
+		ret = rga_ioctl_request_submit(arg, false, session);
 
 		break;
 
 	case RGA_IOC_REQUEST_CANCEL:
-		ret = rga_ioctl_request_cancel(arg);
+		ret = rga_ioctl_request_cancel(arg, session);
 
 		break;
 
@@ -1156,6 +1183,8 @@ static int rga_open(struct inode *inode, struct file *file)
 	session = rga_session_init();
 	if (IS_ERR(session))
 		return PTR_ERR(session);
+	/* opi5: Docker drops CAP_SYS_RAWIO from containers */
+	session->allow_phys = capable(CAP_SYS_RAWIO);
 
 	file->private_data = (void *)session;
 

@@ -911,7 +911,8 @@ static int rga_mm_buffer_destroy_for_idr(int id, void *ptr, void *data)
 static struct rga_internal_buffer *
 rga_mm_lookup_external(struct rga_mm *mm_session,
 		       struct rga_external_buffer *external_buffer,
-		       struct mm_struct *current_mm)
+		       struct mm_struct *current_mm,
+		       struct rga_session *session)
 {
 	int id;
 	struct dma_buf *dma_buf = NULL;
@@ -926,8 +927,13 @@ rga_mm_lookup_external(struct rga_mm *mm_session,
 		if (IS_ERR(dma_buf))
 			return (struct rga_internal_buffer *)dma_buf;
 
+		/*
+		 * opi5: never share another session's buffer; its
+		 * session's exit used to free it under this one.
+		 */
 		idr_for_each_entry(&mm_session->memory_idr, temp_buffer, id) {
-			if (temp_buffer->dma_buffer == NULL)
+			if (temp_buffer->dma_buffer == NULL ||
+			    temp_buffer->session != session)
 				continue;
 
 			if (temp_buffer->dma_buffer[0].dma_buf == dma_buf) {
@@ -940,7 +946,8 @@ rga_mm_lookup_external(struct rga_mm *mm_session,
 		break;
 	case RGA_VIRTUAL_ADDRESS:
 		idr_for_each_entry(&mm_session->memory_idr, temp_buffer, id) {
-			if (temp_buffer->virt_addr == NULL)
+			if (temp_buffer->virt_addr == NULL ||
+			    temp_buffer->session != session)
 				continue;
 
 			if (temp_buffer->virt_addr->addr == external_buffer->memory) {
@@ -956,6 +963,8 @@ rga_mm_lookup_external(struct rga_mm *mm_session,
 		break;
 	case RGA_PHYSICAL_ADDRESS:
 		idr_for_each_entry(&mm_session->memory_idr, temp_buffer, id) {
+			if (temp_buffer->session != session)
+				continue;
 			if (temp_buffer->phys_addr == external_buffer->memory) {
 				output_buffer = temp_buffer;
 				break;
@@ -965,7 +974,8 @@ rga_mm_lookup_external(struct rga_mm *mm_session,
 		break;
 	case RGA_DMA_BUFFER_PTR:
 		idr_for_each_entry(&mm_session->memory_idr, temp_buffer, id) {
-			if (temp_buffer->dma_buffer == NULL)
+			if (temp_buffer->dma_buffer == NULL ||
+			    temp_buffer->session != session)
 				continue;
 
 			if ((unsigned long)temp_buffer->dma_buffer[0].dma_buf ==
@@ -1539,6 +1549,14 @@ static int rga_mm_get_buffer(struct rga_mm *mm,
 	}
 
 	internal_buffer = *buf;
+	/* opi5: handles are global; use only our own */
+	if (job->session && internal_buffer->session != job->session) {
+		rga_job_err(job, "handle[%ld] belongs to another session.\n",
+			    (unsigned long)handle);
+		*buf = NULL;
+		mutex_unlock(&mm->lock);
+		return -EFAULT;
+	}
 	kref_get(&internal_buffer->refcount);
 
 	if (DEBUGGER_EN(MM)) {
@@ -1826,7 +1844,8 @@ static void rga_mm_put_channel_external_buffer(struct rga_job_buffer *job_buffer
 
 static int rga_mm_get_channel_external_buffer(int mmu_flag,
 					      struct rga_img_info_t *img_info,
-					      struct rga_job_buffer *job_buffer)
+					      struct rga_job_buffer *job_buffer,
+					      bool allow_phys)
 {
 	struct dma_buf *dma_buf = NULL;
 	struct rga_external_buffer *external_buffer = NULL;
@@ -1853,6 +1872,12 @@ static int rga_mm_get_channel_external_buffer(int mmu_flag,
 		external_buffer->memory = (uint64_t)img_info->uv_addr;
 		external_buffer->type = RGA_VIRTUAL_ADDRESS;
 	} else if (img_info->uv_addr) {
+		if (!allow_phys) {
+			rga_err("physical address 0x%lx refused: needs CAP_SYS_RAWIO\n",
+				(unsigned long)img_info->uv_addr);
+			kfree(external_buffer);
+			return -EPERM;
+		}
 		external_buffer->memory = (uint64_t)img_info->uv_addr;
 		external_buffer->type = RGA_PHYSICAL_ADDRESS;
 	} else {
@@ -1885,6 +1910,7 @@ static int rga_mm_get_external_buffer(struct rga_job *job)
 {
 	int ret = -EINVAL;
 	int mmu_flag;
+	bool allow_phys = job->session && job->session->allow_phys;
 
 	struct rga_img_info_t *src0 = NULL;
 	struct rga_img_info_t *src1 = NULL;
@@ -1904,7 +1930,8 @@ static int rga_mm_get_external_buffer(struct rga_job *job)
 
 	if (likely(src0)) {
 		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 8) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, src0, &job->src_buffer);
+		ret = rga_mm_get_channel_external_buffer(mmu_flag, src0, &job->src_buffer,
+							  allow_phys);
 		if (ret < 0) {
 			rga_job_err(job, "Cannot get src0 channel buffer!\n");
 			return ret;
@@ -1913,7 +1940,8 @@ static int rga_mm_get_external_buffer(struct rga_job *job)
 
 	if (likely(dst)) {
 		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 10) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, dst, &job->dst_buffer);
+		ret = rga_mm_get_channel_external_buffer(mmu_flag, dst, &job->dst_buffer,
+							  allow_phys);
 		if (ret < 0) {
 			rga_job_err(job, "Cannot get dst channel buffer!\n");
 			goto error_put_buffer;
@@ -1922,7 +1950,8 @@ static int rga_mm_get_external_buffer(struct rga_job *job)
 
 	if (src1) {
 		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 9) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, src1, &job->src1_buffer);
+		ret = rga_mm_get_channel_external_buffer(mmu_flag, src1, &job->src1_buffer,
+							  allow_phys);
 		if (ret < 0) {
 			rga_job_err(job, "Cannot get src1 channel buffer!\n");
 			goto error_put_buffer;
@@ -1931,7 +1960,8 @@ static int rga_mm_get_external_buffer(struct rga_job *job)
 
 	if (els) {
 		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 11) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, els, &job->els_buffer);
+		ret = rga_mm_get_channel_external_buffer(mmu_flag, els, &job->els_buffer,
+							  allow_phys);
 		if (ret < 0) {
 			rga_job_err(job, "Cannot get els channel buffer!\n");
 			goto error_put_buffer;
@@ -2384,12 +2414,21 @@ int rga_mm_import_buffer(struct rga_external_buffer *external_buffer,
 		return -EFAULT;
 	}
 
+	if (external_buffer->type == RGA_PHYSICAL_ADDRESS &&
+	    !(session && session->allow_phys)) {
+		rga_err("physical address 0x%lx refused: needs CAP_SYS_RAWIO\n",
+			(unsigned long)external_buffer->memory);
+		return -EPERM;
+	}
+
 	mutex_lock(&mm->lock);
 
 	/* first, Check whether to rga_mm */
-	internal_buffer = rga_mm_lookup_external(mm, external_buffer, current->mm);
+	internal_buffer = rga_mm_lookup_external(mm, external_buffer, current->mm,
+						 session);
 	if (!IS_ERR_OR_NULL(internal_buffer)) {
 		kref_get(&internal_buffer->refcount);
+		internal_buffer->import_count++;
 
 		mutex_unlock(&mm->lock);
 
@@ -2415,6 +2454,7 @@ int rga_mm_import_buffer(struct rga_external_buffer *external_buffer,
 		goto FREE_INTERNAL_BUFFER;
 
 	kref_init(&internal_buffer->refcount);
+	internal_buffer->import_count = 1;
 	internal_buffer->session = session;
 
 	mutex_lock(&mm->lock);
@@ -2455,7 +2495,7 @@ FREE_INTERNAL_BUFFER:
 	return ret;
 }
 
-int rga_mm_release_buffer(uint32_t handle)
+int rga_mm_release_buffer(uint32_t handle, struct rga_session *session)
 {
 	struct rga_mm *mm;
 	struct rga_internal_buffer *internal_buffer;
@@ -2477,6 +2517,18 @@ int rga_mm_release_buffer(uint32_t handle)
 		mutex_unlock(&mm->lock);
 		return -ENOENT;
 	}
+
+	/*
+	 * opi5: handles are global.  Another session's release,
+	 * or one release too many, dropped references running jobs hold.
+	 */
+	if (internal_buffer->session != session || internal_buffer->import_count <= 0) {
+		rga_err("handle = %d is not imported by this session\n", (int)handle);
+
+		mutex_unlock(&mm->lock);
+		return -ENOENT;
+	}
+	internal_buffer->import_count--;
 
 	if (DEBUGGER_EN(MM)) {
 		rga_buf_log(internal_buffer, "release buffer:\n");
@@ -2508,11 +2560,22 @@ int rga_mm_session_release_buffer(struct rga_session *session)
 
 	mutex_lock(&mm->lock);
 
+	/*
+	 * opi5: drop the session's import references instead
+	 * of freeing outright.  A job still holding the buffer keeps it until
+	 * it finishes.  kref release drops and retakes mm->lock;
+	 * idr_for_each_entry looks the next id up afresh, so that is safe.
+	 */
 	idr_for_each_entry(&mm->memory_idr, buffer, i) {
 		if (session == buffer->session) {
 			rga_err("[tgid:%d] Destroy handle[%d] when the user exits\n",
 			       session->tgid, buffer->handle);
-			rga_mm_force_releaser_buffer(buffer);
+			buffer->session = NULL;
+			while (buffer->import_count > 0) {
+				buffer->import_count--;
+				if (kref_put(&buffer->refcount, rga_mm_kref_release_buffer))
+					break;
+			}
 		}
 	}
 
