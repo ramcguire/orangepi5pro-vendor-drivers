@@ -351,7 +351,14 @@ int mpp_set_rcbbuf(struct mpp_dev *mpp, struct mpp_session *session,
 		for (i = 0; i < rcb_inf->cnt; i++) {
 			reg_idx = rcb_inf->elem[i].index;
 			rcb_size = rcb_inf->elem[i].size;
-			if ((rcb_offset + rcb_size) > dec->rcb_size) {
+			/* opi5: both come from userspace */
+			/* task->reg points at rkvdec2_task.reg[RKVDEC_REG_NUM] */
+			if (reg_idx >= RKVDEC_REG_NUM) {
+				mpp_err("rcb: reg index %u out of %u\n",
+					reg_idx, RKVDEC_REG_NUM);
+				continue;
+			}
+			if ((u64)rcb_offset + rcb_size > dec->rcb_size) {
 				mpp_debug(DEBUG_SRAM_INFO,
 					  "rcb: reg %d use original buffer\n", reg_idx);
 				continue;
@@ -394,7 +401,8 @@ int rkvdec2_task_init(struct mpp_dev *mpp, struct mpp_session *session,
 		if (ret)
 			goto fail;
 
-		mpp_translate_reg_offset_info(mpp_task, &task->off_inf, task->reg);
+		mpp_translate_reg_offset_info(mpp_task, &task->off_inf, task->reg,
+					      ARRAY_SIZE(task->reg));
 	}
 
 	task->strm_addr = task->reg[RKVDEC_REG_RLC_BASE_INDEX];

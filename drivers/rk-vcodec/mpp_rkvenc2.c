@@ -900,6 +900,9 @@ static u32 *rkvenc_get_class_reg(struct rkvenc_task *task, u32 addr)
 		base_s = hw->reg_msg[i].base_s;
 		base_e = hw->reg_msg[i].base_e;
 		if (addr >= base_s && addr < base_e) {
+			/* opi5: the RCB path may name an unallocated class */
+			if (!task->reg[i].data)
+				break;
 			reg = (u8 *)task->reg[i].data + (addr - base_s);
 			break;
 		}
@@ -952,6 +955,15 @@ static int rkvenc_extract_task_msg(struct mpp_session *session,
 				if (!req_over_class(req, task, j))
 					continue;
 
+				/*
+				 * opi5: one request adds an entry per class
+				 * it spans, so 16 requests could add 9 times as many.
+				 */
+				if (task->w_req_cnt >= ARRAY_SIZE(task->w_reqs)) {
+					mpp_err("too many register writes\n");
+					ret = -EINVAL;
+					goto fail;
+				}
 				ret = rkvenc_alloc_class_msg(task, j);
 				if (ret) {
 					mpp_err("alloc class msg %d fail.\n", j);
@@ -981,6 +993,11 @@ static int rkvenc_extract_task_msg(struct mpp_session *session,
 				if (!req_over_class(req, task, j))
 					continue;
 
+				if (task->r_req_cnt >= ARRAY_SIZE(task->r_reqs)) {
+					mpp_err("too many register reads\n");
+					ret = -EINVAL;
+					goto fail;
+				}
 				ret = rkvenc_alloc_class_msg(task, j);
 				if (ret) {
 					mpp_err("alloc class msg reg %d fail.\n", j);

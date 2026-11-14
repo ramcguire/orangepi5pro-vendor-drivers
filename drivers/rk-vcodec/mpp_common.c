@@ -1556,6 +1556,15 @@ next:
 			goto session_switch_done;
 
 		f = fdget(bat_msg.fd);
+		/*
+		 * opi5: the fd's private_data is used as a struct mpp_session, so
+		 * it must be an MPP file.
+		 */
+		if (!fd_empty(f) && (fd_file(f)->f_op != &rockchip_mpp_fops ||
+				     !fd_file(f)->private_data)) {
+			fdput(f);
+			f = EMPTY_FD;
+		}
 		if (fd_empty(f)) {
 			int ret = -EBADF;
 
@@ -1915,33 +1924,42 @@ int mpp_translate_reg_address(struct mpp_session *session,
 int mpp_check_req(struct mpp_request *req, int base,
 		  int max_size, u32 off_s, u32 off_e)
 {
-	int req_off;
+	/*
+	 * opi5: u32, or an offset of 2 GB or more passes every check as
+	 * negative. Callers copy_from_user(reg + offset, data, size), so offset
+	 * must be below max_size, and size is cut to what fits.
+	 */
+	u32 req_off;
 
-	if (req->offset < base) {
+	if (base < 0 || max_size < 0) {
+		mpp_err("error: base %d, max_size %d\n", base, max_size);
+		return -EINVAL;
+	}
+	if (req->offset < (u32)base) {
 		mpp_err("error: base %x, offset %x\n",
 			base, req->offset);
 		return -EINVAL;
 	}
 	req_off = req->offset - base;
-	if ((req_off + req->size) < off_s) {
+	if ((u64)req_off + req->size < off_s) {
 		mpp_err("error: req_off %x, req_size %x, off_s %x\n",
 			req_off, req->size, off_s);
 		return -EINVAL;
 	}
-	if (max_size < off_e) {
+	if ((u32)max_size < off_e) {
 		mpp_err("error: off_e %x, max_size %x\n",
 			off_e, max_size);
 		return -EINVAL;
 	}
-	if (req_off > max_size) {
+	if (req_off >= (u32)max_size) {
 		mpp_err("error: req_off %x, max_size %x\n",
 			req_off, max_size);
 		return -EINVAL;
 	}
-	if ((req_off + req->size) > max_size) {
+	if ((u64)req_off + req->size > (u32)max_size) {
 		mpp_err("error: req_off %x, req_size %x, max_size %x\n",
 			req_off, req->size, max_size);
-		req->size = req_off + req->size - max_size;
+		req->size = max_size - req_off;
 	}
 
 	return 0;
@@ -1958,8 +1976,9 @@ int mpp_extract_reg_offset_info(struct reg_offset_info *off_inf,
 			cnt, off_inf->cnt, max_size);
 		return -EINVAL;
 	}
+	/* opi5: whole entries only; size % 8 overran elem[]. */
 	if (copy_from_user(&off_inf->elem[off_inf->cnt],
-			   req->data, req->size)) {
+			   req->data, cnt * sizeof(off_inf->elem[0]))) {
 		mpp_err("copy_from_user failed\n");
 		return -EINVAL;
 	}
@@ -1987,7 +2006,7 @@ int mpp_query_reg_offset_info(struct reg_offset_info *off_inf,
 
 int mpp_translate_reg_offset_info(struct mpp_task *task,
 				  struct reg_offset_info *off_inf,
-				  u32 *reg)
+				  u32 *reg, u32 reg_num)
 {
 	mpp_debug_enter();
 
@@ -1998,6 +2017,12 @@ int mpp_translate_reg_offset_info(struct mpp_task *task,
 			mpp_debug(DEBUG_IOMMU, "reg[%d] + offset %d\n",
 				  off_inf->elem[i].index,
 				  off_inf->elem[i].offset);
+			/* opi5: index comes from userspace */
+			if (off_inf->elem[i].index >= reg_num) {
+				mpp_err("reg offset index %u out of %u\n",
+					off_inf->elem[i].index, reg_num);
+				continue;
+			}
 			reg[off_inf->elem[i].index] += off_inf->elem[i].offset;
 		}
 	}

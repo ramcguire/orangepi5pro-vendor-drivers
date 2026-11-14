@@ -641,7 +641,7 @@ int mpp_query_reg_offset_info(struct reg_offset_info *off_inf,
 			      u32 index);
 int mpp_translate_reg_offset_info(struct mpp_task *task,
 				  struct reg_offset_info *off_inf,
-				  u32 *reg);
+				  u32 *reg, u32 reg_num);
 int mpp_task_init(struct mpp_session *session,
 		  struct mpp_task *task);
 int mpp_task_finish(struct mpp_session *session,
