@@ -148,6 +148,9 @@ struct rknpu_device {
 	struct rockchip_opp_info opp_info;
 	unsigned long current_freq;
 	unsigned long current_volt;
+	/* opi5: under devfreq_lock; see npu_devfreq_target() */
+	bool powered;
+	bool freq_pending;
 	int bypass_irq_handler;
 	int bypass_soft_reset;
 	bool soft_reseting;

@@ -77,6 +77,20 @@ static int npu_devfreq_target(struct device *dev, unsigned long *freq,
 
 	mutex_lock(&rknpu_dev->devfreq_lock);
 	/*
+	 * opi5: while the NPU is off, only record the rate; rknpu_power_on()
+	 * applies it. A rate change with the NPU off hangs the SoC.
+	 */
+	if (!rknpu_dev->powered) {
+		rknpu_dev->current_freq = *freq;
+		rknpu_dev->current_volt = opp_volt;
+		rknpu_dev->freq_pending = true;
+		if (rknpu_dev->devfreq)
+			rknpu_dev->devfreq->last_status.current_frequency =
+				*freq;
+		mutex_unlock(&rknpu_dev->devfreq_lock);
+		return 0;
+	}
+	/*
 	 * TF-A's SCMI CLK_NPU set_rate programs the NPU PVTPLL through
 	 * the NPU GRF (APB). If the NPU housekeeping clocks (notably
 	 * pclk_npu_root -> pclk_npu_grf) are gated when the SMC is
@@ -107,6 +121,25 @@ static int npu_devfreq_target(struct device *dev, unsigned long *freq,
 
 	return ret;
 }
+
+/* opi5: apply the rate recorded while off. NPU on, devfreq_lock held. */
+void rknpu_devfreq_apply_pending(struct rknpu_device *rknpu_dev)
+{
+	int ret;
+
+	if (!rknpu_dev->freq_pending)
+		return;
+	rknpu_dev->freq_pending = false;
+	ret = dev_pm_opp_set_rate(rknpu_dev->dev, rknpu_dev->current_freq);
+	if (ret) {
+		LOG_DEV_WARN(rknpu_dev->dev,
+			     "failed to set deferred rknpu freq %lu: %d\n",
+			     rknpu_dev->current_freq, ret);
+		rknpu_dev->current_freq =
+			clk_get_rate(rknpu_dev->clks[0].clk);
+	}
+}
+EXPORT_SYMBOL(rknpu_devfreq_apply_pending);
 
 static int npu_devfreq_get_dev_status(struct device *dev,
 				      struct devfreq_dev_status *stat)

@@ -9,6 +9,7 @@
 
 #if defined(CONFIG_PM_DEVFREQ) && !defined(RKNPU_NO_DEVFREQ)
 void rknpu_devfreq_lock(struct rknpu_device *rknpu_dev);
+void rknpu_devfreq_apply_pending(struct rknpu_device *rknpu_dev);
 void rknpu_devfreq_unlock(struct rknpu_device *rknpu_dev);
 int rknpu_devfreq_init(struct rknpu_device *rknpu_dev);
 void rknpu_devfreq_remove(struct rknpu_device *rknpu_dev);
@@ -29,6 +30,10 @@ static inline void rknpu_devfreq_lock(struct rknpu_device *rknpu_dev)
 }
 
 static inline void rknpu_devfreq_unlock(struct rknpu_device *rknpu_dev)
+{
+}
+
+static inline void rknpu_devfreq_apply_pending(struct rknpu_device *rknpu_dev)
 {
 }
 

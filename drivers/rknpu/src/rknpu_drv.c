@@ -1072,6 +1072,9 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)
 		rknpu_dev->config->state_init(rknpu_dev);
 
 #ifndef FPGA_PLATFORM
+	/* opi5: see npu_devfreq_target() */
+	rknpu_dev->powered = true;
+	rknpu_devfreq_apply_pending(rknpu_dev);
 	rknpu_devfreq_unlock(rknpu_dev);
 #endif
 
@@ -1109,6 +1112,9 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
 	bool val;
 
 	rknpu_devfreq_lock(rknpu_dev);
+	/* opi5: from here devfreq only records the rate; see
+	 * npu_devfreq_target() */
+	rknpu_dev->powered = false;
 #endif
 
 	pm_runtime_put_sync(dev);
@@ -1130,6 +1136,7 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
 		if (ret) {
 			LOG_DEV_ERROR(dev, "iommu still enabled\n");
 			pm_runtime_get_sync(dev);
+			rknpu_dev->powered = true;
 			rknpu_devfreq_unlock(rknpu_dev);
 			return ret;
 		}
