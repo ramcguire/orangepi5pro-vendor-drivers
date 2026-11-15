@@ -337,6 +337,7 @@ struct rknpu_mem_buf {
  * zeros -> job timeout, and librknnrt's RKNPU_MEM_SYNC failed with EINVAL.
  */
 static int rknpu_mem_import(struct rknpu_device *rknpu_dev,
+			    struct rknpu_session *session,
 			    struct rknpu_mem_create *args)
 {
 	struct rknpu_mem_buf *buf;
@@ -422,6 +423,16 @@ static int rknpu_mem_import(struct rknpu_device *rknpu_dev,
 	/* keep args->handle as passed in: librknnrt owns that fd */
 	args->iommu_domain_id = 0;	/* see Bug 55 rev 8 */
 
+	/*
+	 * Track the import on the session so rknpu_release() frees it when
+	 * the client closes /dev/rknpu without RKNPU_MEM_DESTROY (killed,
+	 * crashed, or stopped by its container runtime).  Untracked, the
+	 * mapping and the dma-buf reference outlived the process.
+	 */
+	spin_lock(&rknpu_dev->lock);
+	list_add_tail(&buf->mem.head, &session->list);
+	spin_unlock(&rknpu_dev->lock);
+
 	LOG_DEV_INFO(rknpu_dev->dev,
 		     "mem_import: fd=%u size=%zu dma_addr=%pad nents=%u obj=%px kv=%px\n",
 		     args->handle, buf->mem.size, &buf->mem.dma_addr,
@@ -447,6 +458,12 @@ static void rknpu_mem_import_release(struct rknpu_mem_buf *buf)
 	dma_buf_detach(buf->mem.dmabuf, buf->mem.attachment);
 	dma_buf_put(buf->mem.dmabuf);
 	kfree(buf);
+}
+
+/* Free an import already taken off its session list. */
+void rknpu_mem_import_free(struct rknpu_mem_object *obj)
+{
+	rknpu_mem_import_release(container_of(obj, struct rknpu_mem_buf, mem));
 }
 
 static int rknpu_mem_obj_mmap(struct file *filp, struct vm_area_struct *vma)
@@ -515,7 +532,7 @@ int rknpu_mem_create_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 
 	/* Bug 56: handle != 0 means "import this dma-buf fd", not "allocate". */
 	if (args.handle) {
-		ret = rknpu_mem_import(rknpu_dev, &args);
+		ret = rknpu_mem_import(rknpu_dev, file->private_data, &args);
 		if (ret)
 			return ret;
 		if (copy_to_user((void __user *)data, &args, sizeof(args)))
@@ -789,7 +806,8 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 			    unsigned long data)
 {
 	struct rknpu_mem_destroy args;
-	struct rknpu_mem_buf *buf;
+	struct rknpu_session *session = file->private_data;
+	struct rknpu_mem_object *entry, *found = NULL;
 
 	if (copy_from_user(&args, (void __user *)data, sizeof(args)))
 		return -EFAULT;
@@ -800,16 +818,24 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 	if (!args.obj_addr)
 		return 0;
 
-	buf = (struct rknpu_mem_buf *)(uintptr_t)args.obj_addr;
-
 	/*
 	 * Bug 56: imported dma-bufs have no anon fd; tear them down here.
-	 * Driver-allocated buffers (mem.dmabuf == NULL) are freed when
-	 * librknnrt closes the anon fd (rknpu_mem_obj_release) — do NOT
-	 * free them here or we double-free.
+	 * Only imports on this session's list are freed here; anything else is
+	 * left alone. A driver-allocated buffer goes with its anon fd
+	 * (rknpu_mem_obj_release).
 	 */
-	if (buf->mem.dmabuf)
-		rknpu_mem_import_release(buf);
+	spin_lock(&rknpu_dev->lock);
+	list_for_each_entry(entry, &session->list, head) {
+		if ((uintptr_t)entry == (uintptr_t)args.obj_addr) {
+			list_del(&entry->head);
+			found = entry;
+			break;
+		}
+	}
+	spin_unlock(&rknpu_dev->lock);
+
+	if (found)
+		rknpu_mem_import_free(found);
 
 	return 0;
 }
