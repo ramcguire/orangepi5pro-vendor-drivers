@@ -258,6 +258,7 @@
 #include <linux/fs.h>
 #include <linux/highmem.h>
 #include <linux/iommu.h>
+#include <linux/kref.h>
 #include <linux/mm.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
@@ -320,6 +321,12 @@ struct rknpu_mem_buf {
 	struct page		**pages;	/* physical pages (both paths) */
 	unsigned long		 nr_pages;	/* number of pages (both paths) */
 	struct iosys_map	 vmap_map;	/* dma_buf_vmap map (import path) */
+	/*
+	 * opi5: one reference for the session list, one per lookup in
+	 * flight (MEM_SYNC) and one per job using it as its task buffer, so
+	 * MEM_DESTROY or close never frees a buffer still in use.
+	 */
+	struct kref		 ref;
 };
 
 /*
@@ -429,6 +436,7 @@ static int rknpu_mem_import(struct rknpu_device *rknpu_dev,
 	 * crashed, or stopped by its container runtime).  Untracked, the
 	 * mapping and the dma-buf reference outlived the process.
 	 */
+	kref_init(&buf->ref);
 	spin_lock(&rknpu_dev->lock);
 	list_add_tail(&buf->mem.head, &session->list);
 	spin_unlock(&rknpu_dev->lock);
@@ -460,10 +468,38 @@ static void rknpu_mem_import_release(struct rknpu_mem_buf *buf)
 	kfree(buf);
 }
 
-/* Free an import already taken off its session list. */
-void rknpu_mem_import_free(struct rknpu_mem_object *obj)
+static void rknpu_mem_buf_release(struct kref *ref)
 {
-	rknpu_mem_import_release(container_of(obj, struct rknpu_mem_buf, mem));
+	rknpu_mem_import_release(container_of(ref, struct rknpu_mem_buf, ref));
+}
+
+/* Process context only: the last reference unmaps and puts the dma-buf. */
+void rknpu_mem_put(struct rknpu_mem_object *obj)
+{
+	kref_put(&container_of(obj, struct rknpu_mem_buf, mem)->ref,
+		 rknpu_mem_buf_release);
+}
+
+struct rknpu_mem_object *rknpu_mem_get(struct rknpu_device *rknpu_dev,
+				       struct rknpu_session *session,
+				       __u64 obj_addr)
+{
+	struct rknpu_mem_object *entry, *found = NULL;
+
+	if (!obj_addr || !session)
+		return NULL;
+
+	spin_lock(&rknpu_dev->lock);
+	list_for_each_entry(entry, &session->list, head) {
+		if ((__u64)(uintptr_t)entry == obj_addr) {
+			kref_get(&container_of(entry, struct rknpu_mem_buf, mem)->ref);
+			found = entry;
+			break;
+		}
+	}
+	spin_unlock(&rknpu_dev->lock);
+
+	return found;
 }
 
 static int rknpu_mem_obj_mmap(struct file *filp, struct vm_area_struct *vma)
@@ -539,6 +575,18 @@ int rknpu_mem_create_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 			return -EFAULT;
 		return 0;
 	}
+
+	/*
+	 * opi5: refuse driver-allocated buffers.  librknnrt 2.3.2 in
+	 * DMA_HEAP mode imports every buffer; this path was never taken on
+	 * our boards.  It placed each buffer at a cursor in the NPU's 32-bit
+	 * IOVA space that never moved back (past 4 GB in total it overlapped
+	 * the DMA API's own mappings), took an unbounded size, and its
+	 * buffers weren't tracked per session.
+	 */
+	dev_warn_once(rknpu_dev->dev,
+		      "mem_create: driver-allocated buffers are disabled; import a dma-buf instead\n");
+	return -EOPNOTSUPP;
 
 	buf = kzalloc(sizeof(*buf), GFP_KERNEL);
 	if (!buf)
@@ -835,24 +883,28 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 	spin_unlock(&rknpu_dev->lock);
 
 	if (found)
-		rknpu_mem_import_free(found);
+		rknpu_mem_put(found);
 
 	return 0;
 }
 
-int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, unsigned long data)
+int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
+			 unsigned long data)
 {
 	struct rknpu_mem_sync args;
+	struct rknpu_mem_object *obj;
 	struct rknpu_mem_buf *buf;
 	unsigned long i;
 
 	if (copy_from_user(&args, (void __user *)data, sizeof(args)))
 		return -EFAULT;
 
-	if (!args.obj_addr) {
+	/* opi5: never dereference a pointer from userspace. */
+	obj = rknpu_mem_get(rknpu_dev, file->private_data, args.obj_addr);
+	if (!obj) {
 		LOG_DEV_ERROR(rknpu_dev->dev,
-			      "mem_sync: obj_addr=0 (flags=%#x offset=%llu size=%llu) -> EINVAL\n",
-			      args.flags, args.offset, args.size);
+			      "mem_sync: obj_addr %#llx is not one of this client's buffers (flags=%#x offset=%llu size=%llu) -> EINVAL\n",
+			      args.obj_addr, args.flags, args.offset, args.size);
 		return -EINVAL;
 	}
 
@@ -861,7 +913,7 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, unsigned long data)
 	 * mem is the first member of rknpu_mem_buf so the two pointers
 	 * are identical — no container_of offset arithmetic needed.
 	 */
-	buf = (struct rknpu_mem_buf *)(uintptr_t)args.obj_addr;
+	buf = container_of(obj, struct rknpu_mem_buf, mem);
 
 	if (buf->mem.dmabuf) {
 		/*
@@ -907,5 +959,6 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, unsigned long data)
 					    buf->sgt.nents, DMA_FROM_DEVICE);
 	}
 
+	rknpu_mem_put(obj);
 	return 0;
 }

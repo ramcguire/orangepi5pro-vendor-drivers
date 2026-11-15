@@ -104,6 +104,11 @@ static void rknpu_job_free(struct rknpu_job *job)
 	if (job->fence)
 		dma_fence_put(job->fence);
 
+#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
+	if (job->task_obj)
+		rknpu_mem_put(job->task_obj);
+#endif
+
 	/*
 	 * When args_owner is true, job->args points into the tail of the same
 	 * allocation as job (see rknpu_job_alloc). Freeing job also frees args.
@@ -127,7 +132,8 @@ static void rknpu_job_cleanup_work(struct work_struct *work)
 }
 
 static inline struct rknpu_job *rknpu_job_alloc(struct rknpu_device *rknpu_dev,
-						struct rknpu_submit *args)
+						struct rknpu_submit *args,
+						struct rknpu_mem_object *task_obj)
 {
 	struct rknpu_job *job = NULL;
 	int i = 0;
@@ -158,6 +164,14 @@ static inline struct rknpu_job *rknpu_job_alloc(struct rknpu_device *rknpu_dev,
 	job->iommu_domain_id = args->iommu_domain_id;
 	for (i = 0; i < rknpu_dev->config->num_irqs; i++)
 		atomic_set(&job->submit_count[i], 0);
+	/*
+	 * opi5: timeout_clean and abort test and unlink head[j] for every
+	 * core; only the job's own cores were ever initialised, so the rest
+	 * were NULL pointers to list_del_init().
+	 */
+	for (i = 0; i < RKNPU_MAX_CORES; i++)
+		INIT_LIST_HEAD(&job->head[i]);
+	job->task_obj = task_obj;
 #ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
 	task_obj = (struct rknpu_gem_object *)(uintptr_t)args->task_obj_addr;
 	if (task_obj)
@@ -286,8 +300,7 @@ static inline int rknpu_job_subcore_commit_pc(struct rknpu_job *job,
 		(struct rknpu_gem_object *)(uintptr_t)args->task_obj_addr;
 #endif
 #ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
-	struct rknpu_mem_object *task_obj =
-		(struct rknpu_mem_object *)(uintptr_t)args->task_obj_addr;
+	struct rknpu_mem_object *task_obj = job->task_obj;
 #endif
 	struct rknpu_task *task_base = NULL;
 	struct rknpu_task *first_task = NULL;
@@ -342,6 +355,15 @@ static inline int rknpu_job_subcore_commit_pc(struct rknpu_job *job,
 	task_number = task_number > max_submit_number ? max_submit_number :
 							task_number;
 	task_end = task_start + task_number - 1;
+
+#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
+	/* opi5: rknpu_submit checked this; recheck where it is used. */
+	if (task_start < 0 || task_number <= 0 ||
+	    (size_t)task_end >= task_obj->size / sizeof(struct rknpu_task)) {
+		job->ret = -EINVAL;
+		return job->ret;
+	}
+#endif
 
 	task_base = task_obj->kv_addr;
 
@@ -590,6 +612,12 @@ static void rknpu_job_abort(struct rknpu_job *job)
 					rknpu_get_task_number(job, i);
 			}
 		}
+		/*
+		 * opi5: a multi-core job may still be queued on a core
+		 * that never started it; freed while linked, rknpu_job_next()
+		 * would pick it up later.
+		 */
+		list_del_init(&job->head[i]);
 	}
 	spin_unlock_irqrestore(&rknpu_dev->irq_lock, flags);
 
@@ -710,7 +738,7 @@ irqreturn_t rknpu_core2_irq_handler(int irq, void *data)
 static void rknpu_job_timeout_clean(struct rknpu_device *rknpu_dev,
 				    int core_mask)
 {
-	struct rknpu_job *job = NULL;
+	struct rknpu_job *job = NULL, *next;
 	unsigned long flags;
 	struct rknpu_subcore_data *subcore_data = NULL;
 	int num_irqs = rknpu_dev->config->num_irqs;
@@ -722,9 +750,15 @@ static void rknpu_job_timeout_clean(struct rknpu_device *rknpu_dev,
 
 		subcore_data = &rknpu_dev->subcore_datas[i];
 		job = subcore_data->job;
-		if (!job ||
+		/*
+		 * opi5: a blocking job belongs to the thread waiting on it
+		 * (it times out and aborts there; its args are on that stack
+		 * and its cleanup_work was never initialised).  timeout is in
+		 * milliseconds, as rknpu_job_wait() treats it.
+		 */
+		if (!job || !(job->flags & RKNPU_JOB_ASYNC) ||
 		    ktime_us_delta(ktime_get(), job->timestamp) <
-			    job->args->timeout)
+			    (s64)job->args->timeout * 1000)
 			continue;
 
 		rknpu_soft_reset(rknpu_dev);
@@ -751,54 +785,101 @@ static void rknpu_job_timeout_clean(struct rknpu_device *rknpu_dev,
 
 		schedule_work(&job->cleanup_work);
 
-		/* Drain remaining queued jobs on this core's todo_list. */
-		do {
-			spin_lock_irqsave(&rknpu_dev->irq_lock, flags);
-
-			if (!list_empty(&subcore_data->todo_list)) {
-				job = list_first_entry(
-					&subcore_data->todo_list,
-					struct rknpu_job, head[i]);
-				/*
-				 * Same care for queued multi-core jobs:
-				 * unlink from every core's todo_list.
-				 */
-				for (j = 0; j < num_irqs; j++) {
-					if (!list_empty(&job->head[j]))
-						list_del_init(&job->head[j]);
-				}
-			} else {
-				job = NULL;
-			}
-
-			spin_unlock_irqrestore(&rknpu_dev->irq_lock, flags);
-
-			if (job)
-				schedule_work(&job->cleanup_work);
-		} while (job);
+		/*
+		 * Drain the async jobs queued on this core's todo_list.  Blocking
+		 * ones stay queued for their waiters (opi5, as above).
+		 */
+		spin_lock_irqsave(&rknpu_dev->irq_lock, flags);
+		list_for_each_entry_safe(job, next, &subcore_data->todo_list,
+					 head[i]) {
+			if (!(job->flags & RKNPU_JOB_ASYNC))
+				continue;
+			/*
+			 * Same care for queued multi-core jobs:
+			 * unlink from every core's todo_list.
+			 */
+			for (j = 0; j < num_irqs; j++)
+				list_del_init(&job->head[j]);
+			schedule_work(&job->cleanup_work);
+		}
+		spin_unlock_irqrestore(&rknpu_dev->irq_lock, flags);
 	}
 }
 
+/*
+ * opi5: every task range rknpu_job_subcore_commit_pc() may use lies
+ * inside the task buffer.  With one IRQ it uses task_start/task_number;
+ * with several, subcore_task[core] for one or two cores and
+ * subcore_task[core + 2] for three.  An auto mask picks one core later,
+ * so check every core it could pick.
+ */
+static bool rknpu_task_range_ok(__u32 start, __u32 number, size_t count)
+{
+	return number && start < count && number <= count - start &&
+	       start + number <= INT_MAX;
+}
+
+static int rknpu_check_tasks(struct rknpu_device *rknpu_dev,
+			     struct rknpu_submit *args, size_t size)
+{
+	size_t count = size / sizeof(struct rknpu_task);
+	unsigned int mask = args->core_mask, cores, i;
+
+	if (rknpu_dev->config->num_irqs <= 1)
+		return rknpu_task_range_ok(args->task_start, args->task_number,
+					   count) ? 0 : -EINVAL;
+
+	if (mask == RKNPU_CORE_AUTO_MASK) {
+		mask = rknpu_dev->core_mask;
+		cores = 1;
+	} else {
+		cores = hweight32(mask);
+	}
+	for (i = 0; i < rknpu_dev->config->num_irqs; i++) {
+		unsigned int index = cores == 3 ? i + 2 : i;
+
+		if (!(mask & rknpu_core_mask(i)))
+			continue;
+		if (index >= ARRAY_SIZE(args->subcore_task) ||
+		    !rknpu_task_range_ok(args->subcore_task[index].task_start,
+					 args->subcore_task[index].task_number,
+					 count))
+			return -EINVAL;
+	}
+	return 0;
+}
+
+/* Consumes the reference on task_obj (DMA_HEAP), whatever it returns. */
 static int rknpu_submit(struct rknpu_device *rknpu_dev,
-			struct rknpu_submit *args)
+			struct rknpu_submit *args,
+			struct rknpu_mem_object *task_obj)
 {
 	struct rknpu_job *job = NULL;
 	int ret = -EINVAL;
 
 	if (args->task_number == 0) {
 		LOG_ERROR("invalid rknpu task number!\n");
-		return -EINVAL;
+		goto err_put;
 	}
 
 	if (args->core_mask > rknpu_dev->core_mask) {
 		LOG_ERROR("invalid rknpu core mask: %#x", args->core_mask);
-		return -EINVAL;
+		goto err_put;
 	}
 
-	job = rknpu_job_alloc(rknpu_dev, args);
+#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
+	if (rknpu_check_tasks(rknpu_dev, args, task_obj->size)) {
+		LOG_ERROR("task range outside the task buffer (%zu bytes)\n",
+			  (size_t)task_obj->size);
+		goto err_put;
+	}
+#endif
+
+	job = rknpu_job_alloc(rknpu_dev, args, task_obj);
 	if (!job) {
 		LOG_ERROR("failed to allocate rknpu job!\n");
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto err_put;
 	}
 
 	if (args->flags & RKNPU_JOB_FENCE_IN) {
@@ -881,6 +962,13 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 	}
 
 	return ret;
+
+err_put:
+#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
+	if (task_obj)
+		rknpu_mem_put(task_obj);
+#endif
+	return ret;
 }
 
 #ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
@@ -890,15 +978,25 @@ int rknpu_submit_ioctl(struct drm_device *dev, void *data,
 	struct rknpu_device *rknpu_dev = dev_get_drvdata(dev->dev);
 	struct rknpu_submit *args = data;
 
-	return rknpu_submit(rknpu_dev, args);
+	return rknpu_submit(rknpu_dev, args, NULL);
 }
 #endif
 
 #ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 int rknpu_submit_ioctl(struct rknpu_device *rknpu_dev,
+		       struct rknpu_session *session,
 		       struct rknpu_submit *args)
 {
-	return rknpu_submit(rknpu_dev, args);
+	/* opi5: the task buffer must be one of this client's imports. */
+	struct rknpu_mem_object *task_obj =
+		rknpu_mem_get(rknpu_dev, session, args->task_obj_addr);
+
+	if (!task_obj) {
+		LOG_ERROR("submit: task_obj_addr %#llx is not one of this client's buffers\n",
+			  (unsigned long long)args->task_obj_addr);
+		return -EINVAL;
+	}
+	return rknpu_submit(rknpu_dev, args, task_obj);
 }
 #endif
 

@@ -26,6 +26,9 @@
 #define RKNPU_CORE1_MASK 0x02
 #define RKNPU_CORE2_MASK 0x04
 
+struct rknpu_mem_object;
+struct rknpu_session;
+
 struct rknpu_job {
 	struct rknpu_device *rknpu_dev;
 	struct list_head head[RKNPU_MAX_CORES];
@@ -49,6 +52,8 @@ struct rknpu_job {
 	ktime_t hw_elapse_time;
 	atomic_t submit_count[RKNPU_MAX_CORES];
 	int iommu_domain_id;
+	/* opi5: the task buffer, referenced for the job's lifetime */
+	struct rknpu_mem_object *task_obj;
 };
 
 irqreturn_t rknpu_core0_irq_handler(int irq, void *data);
@@ -61,6 +66,7 @@ int rknpu_submit_ioctl(struct drm_device *dev, void *data,
 #endif
 #ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 int rknpu_submit_ioctl(struct rknpu_device *rknpu_dev,
+		       struct rknpu_session *session,
 		       struct rknpu_submit *args);
 #endif
 
