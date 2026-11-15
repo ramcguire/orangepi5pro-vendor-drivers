@@ -1595,8 +1595,12 @@ static int rknpu_probe(struct platform_device *pdev)
 	if (rknpu_dev->iommu_en)
 		rknpu_iommu_init_domain(rknpu_dev);
 
-	rknpu_power_off(rknpu_dev);
-	atomic_set(&rknpu_dev->power_refcount, 0);
+	/*
+	 * opi5: power off from the delayed work: the driver core keeps the IOMMU
+	 * resumed until probe returns.
+	 */
+	atomic_set(&rknpu_dev->power_refcount, 1);
+	rknpu_power_put_delay(rknpu_dev);
 	atomic_set(&rknpu_dev->cmdline_power_refcount, 0);
 	atomic_set(&rknpu_dev->iommu_domain_refcount, 0);
 
