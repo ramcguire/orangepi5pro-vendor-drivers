@@ -12,6 +12,7 @@
 #include <linux/clk.h>
 #include <linux/devfreq.h>
 #include <linux/devfreq-governor.h>
+#include <linux/of.h>
 #include <linux/pm_opp.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
@@ -75,7 +76,23 @@ static int npu_devfreq_target(struct device *dev, unsigned long *freq,
 		return 0;
 
 	mutex_lock(&rknpu_dev->devfreq_lock);
+	/*
+	 * TF-A's SCMI CLK_NPU set_rate programs the NPU PVTPLL through
+	 * the NPU GRF (APB). If the NPU housekeeping clocks (notably
+	 * pclk_npu_root -> pclk_npu_grf) are gated when the SMC is
+	 * issued, the EL3 register access stalls the interconnect and
+	 * hard-wedges the SoC. The DT lists them in our clock bulk
+	 * (vendor DTs hold "pclk" = PCLK_NPU_ROOT the same way); make
+	 * sure they are running for the duration of the rate change,
+	 * whatever power state the NPU is in.
+	 */
+	ret = clk_bulk_prepare_enable(rknpu_dev->num_clks, rknpu_dev->clks);
+	if (ret) {
+		mutex_unlock(&rknpu_dev->devfreq_lock);
+		return ret;
+	}
 	ret = dev_pm_opp_set_rate(dev, *freq);
+	clk_bulk_disable_unprepare(rknpu_dev->num_clks, rknpu_dev->clks);
 	if (!ret) {
 		rknpu_dev->current_freq = *freq;
 		if (rknpu_dev->devfreq)
@@ -152,37 +169,93 @@ void rknpu_devfreq_unlock(struct rknpu_device *rknpu_dev)
 }
 EXPORT_SYMBOL(rknpu_devfreq_unlock);
 
+/*
+ * Built-in fallback OPP table for RK3588, used only when the DT carries
+ * no operating-points-v2 for the NPU (mainline rk3588 DTs don't today).
+ * Voltages are deliberately rounded UP from Rockchip's BSP table
+ * (300-700 MHz: 700-750 mV, 800: 750, 900: 800, 1000: 850 mV typ.) so a
+ * worst-bin die still has margin; the regulator's own DT constraints
+ * (vdd_npu_s0: 550-950 mV) still cap everything.
+ */
+static const struct dev_pm_opp_data rknpu_rk3588_fallback_opps[] = {
+	{ .freq =  300000000, .u_volt = 800000 },
+	{ .freq =  400000000, .u_volt = 800000 },
+	{ .freq =  500000000, .u_volt = 825000 },
+	{ .freq =  600000000, .u_volt = 850000 },
+	{ .freq =  700000000, .u_volt = 875000 },
+	{ .freq =  800000000, .u_volt = 900000 },
+	{ .freq =  900000000, .u_volt = 925000 },
+	{ .freq = 1000000000, .u_volt = 950000 },
+};
+
 int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
 {
 	struct device *dev = rknpu_dev->dev;
 	struct devfreq_dev_profile *dp = &npu_devfreq_profile;
 	struct dev_pm_opp *opp;
+	struct regulator *reg;
+	struct clk *clk;
 	int ret;
-	static const char * const reg_names[] = { "rknpu", NULL };
+	static const char * const reg_names_rknpu[] = { "rknpu", NULL };
+	static const char * const reg_names_npu[] = { "npu", NULL };
+	static const char * const clk_names_npu[] = { "clk_npu", NULL };
+	static const char * const clk_names_scmi[] = { "scmi_clk", NULL };
+	struct dev_pm_opp_config config = {
+		.regulator_names = reg_names_rknpu,
+		.clk_names = clk_names_npu,
+	};
 
 	/*
 	 * Tell the OPP framework which regulator and clock to manage.
-	 * "rknpu" matches the DT property "rknpu-supply = <&vdd_npu>".
-	 * "scmi_clk" is the first clock in the NPU node's clocks list
-	 * and the one whose rate actually controls the NPU frequency
-	 * through the SCMI firmware.
+	 * Vendor DTs name the supply "rknpu-supply", mainline-style DTs
+	 * name it "npu-supply" — probe for whichever this DT uses.
+	 * Likewise the SCMI compute clock (the one whose rate actually
+	 * controls the NPU frequency through the SCMI firmware) is
+	 * "clk_npu" in vendor DTs, "scmi_clk" in some overlays.
 	 */
-	ret = devm_pm_opp_set_regulators(dev, reg_names);
-	if (ret) {
-		LOG_DEV_ERROR(dev, "failed to set OPP regulators: %d\n", ret);
-		return ret;
-	}
+	reg = regulator_get_optional(dev, "rknpu");
+	if (reg == ERR_PTR(-ENODEV))
+		config.regulator_names = reg_names_npu;
+	else if (!IS_ERR(reg))
+		regulator_put(reg);
 
-	ret = devm_pm_opp_set_clkname(dev, "scmi_clk");
+	clk = clk_get(dev, "clk_npu");
+	if (IS_ERR(clk))
+		config.clk_names = clk_names_scmi;
+	else
+		clk_put(clk);
+
+	ret = devm_pm_opp_set_config(dev, &config);
 	if (ret) {
-		LOG_DEV_ERROR(dev, "failed to set OPP clkname: %d\n", ret);
+		LOG_DEV_ERROR(dev, "failed to set OPP config (reg %s, clk %s): %d\n",
+			      config.regulator_names[0], config.clk_names[0],
+			      ret);
 		return ret;
 	}
 
 	ret = devm_pm_opp_of_add_table(dev);
 	if (ret) {
-		LOG_DEV_ERROR(dev, "failed to add OPP table: %d\n", ret);
-		return ret;
+		int i;
+
+		if (!of_device_is_compatible(dev->of_node,
+					     "rockchip,rk3588-rknpu")) {
+			LOG_DEV_ERROR(dev, "failed to add OPP table: %d\n",
+				      ret);
+			return ret;
+		}
+		LOG_DEV_INFO(dev,
+			     "no OPP table in DT (%d), using built-in rk3588 table\n",
+			     ret);
+		for (i = 0; i < ARRAY_SIZE(rknpu_rk3588_fallback_opps); i++) {
+			struct dev_pm_opp_data data =
+				rknpu_rk3588_fallback_opps[i];
+
+			ret = dev_pm_opp_add_dynamic(dev, &data);
+			if (ret)
+				LOG_DEV_INFO(dev,
+					     "skipping OPP %lu Hz: %d\n",
+					     data.freq, ret);
+		}
 	}
 
 	rknpu_dev->current_freq = clk_get_rate(rknpu_dev->clks[0].clk);
@@ -242,6 +315,8 @@ void rknpu_devfreq_remove(struct rknpu_device *rknpu_dev)
 {
 	if (rknpu_dev->devfreq)
 		devfreq_remove_governor(&devfreq_rknpu_ondemand);
+	/* No-op unless init fell back to the built-in dynamic OPP table. */
+	dev_pm_opp_remove_all_dynamic(rknpu_dev->dev);
 }
 EXPORT_SYMBOL(rknpu_devfreq_remove);
 

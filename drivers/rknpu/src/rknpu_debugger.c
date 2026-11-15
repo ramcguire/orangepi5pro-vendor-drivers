@@ -254,7 +254,7 @@ static int rknpu_volt_show(struct seq_file *m, void *data)
 		container_of(debugger, struct rknpu_device, debugger);
 	unsigned long current_volt = 0;
 
-	current_volt = regulator_get_voltage(rknpu_dev->vdd);
+	current_volt = rknpu_dev->vdd ? regulator_get_voltage(rknpu_dev->vdd) : 0;
 
 	seq_printf(m, "%lu\n", current_volt);
 

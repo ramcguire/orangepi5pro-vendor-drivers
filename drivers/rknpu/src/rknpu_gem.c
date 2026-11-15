@@ -1743,7 +1743,7 @@ int rknpu_gem_sync_ioctl(struct drm_device *dev, void *data,
 						      DMA_FROM_DEVICE);
 		}
 	} else {
-		WARN_ON(!rknpu_dev->fake_dev);
+		WARN_ON(!rknpu_dev->dev);
 
 		length = args->size;
 		offset = args->offset;
@@ -1776,13 +1776,13 @@ int rknpu_gem_sync_ioctl(struct drm_device *dev, void *data,
 
 			if (args->flags & RKNPU_MEM_SYNC_TO_DEVICE) {
 				dma_sync_single_range_for_device(
-					rknpu_dev->fake_dev, sg_phys_addr,
+					rknpu_dev->dev, sg_phys_addr,
 					sg_offset, size, DMA_TO_DEVICE);
 			}
 
 			if (args->flags & RKNPU_MEM_SYNC_FROM_DEVICE) {
 				dma_sync_single_range_for_cpu(
-					rknpu_dev->fake_dev, sg_phys_addr,
+					rknpu_dev->dev, sg_phys_addr,
 					sg_offset, size, DMA_FROM_DEVICE);
 			}
 

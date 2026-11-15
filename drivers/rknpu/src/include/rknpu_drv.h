@@ -128,6 +128,8 @@ struct rknpu_device {
 	struct mutex domain_lock;
 	struct rknpu_subcore_data subcore_datas[RKNPU_MAX_CORES];
 	const struct rknpu_config *config;
+	/* opi5: the cores this device runs */
+	__u32 core_mask;
 	void __iomem *bw_priority_base;
 	struct rknpu_fence_context *fence_ctx;
 	bool iommu_en;

@@ -440,7 +440,7 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
 		break;
 	case RKNPU_GET_VOLT:
 #ifndef FPGA_PLATFORM
-		args->value = regulator_get_voltage(rknpu_dev->vdd);
+		args->value = rknpu_dev->vdd ? regulator_get_voltage(rknpu_dev->vdd) : 0;
 #endif
 		ret = 0;
 		break;
@@ -667,7 +667,8 @@ static long rknpu_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	 * This avoids an unnecessary user-space write on the error path and
 	 * for pure _IOW ioctls.
 	 */
-	if (ret == 0 && (dir & _IOC_READ)) {
+	if (ret == 0 && (dir & _IOC_READ) &&
+	    (_IOC_NR(cmd) == RKNPU_ACTION || _IOC_NR(cmd) == RKNPU_SUBMIT)) {
 		if (copy_to_user(uarg, &kdata, size)) {
 			LOG_ERROR("%s: copy_to_user failed\n", __func__);
 			return -EFAULT;
@@ -1390,6 +1391,7 @@ static int rknpu_probe(struct platform_device *pdev)
 	}
 
 	rknpu_dev->config = config;
+	rknpu_dev->core_mask = config->core_mask;
 	rknpu_dev->dev = dev;
 	dev_set_drvdata(dev, rknpu_dev);
 
@@ -1522,12 +1524,10 @@ static int rknpu_probe(struct platform_device *pdev)
 	}
 
 	rknpu_dev->heap = rk_dma_heap_find("rk-dma-heap-cma");
-	if (!rknpu_dev->heap) {
-		LOG_DEV_ERROR(dev, "failed to find cma heap\n");
-		ret = -ENOMEM;
-		goto err_remove_drv;
-	}
-	rk_dma_heap_set_dev(dev);
+	if (!rknpu_dev->heap)
+		dev_info(dev, "no cma heap; using mainline fallback at runtime\n");
+	else
+		rk_dma_heap_set_dev(dev);
 	LOG_DEV_INFO(dev, "Initialized %s: v%d.%d.%d for %s\n", DRIVER_DESC,
 		     DRIVER_MAJOR, DRIVER_MINOR, DRIVER_PATCHLEVEL,
 		     DRIVER_DATE);

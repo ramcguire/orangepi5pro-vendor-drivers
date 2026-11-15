@@ -520,6 +520,10 @@ static int rknpu_schedule_core_index(struct rknpu_device *rknpu_dev)
 	int i = 0;
 
 	for (i = 1; i < core_num; i++) {
+		/* never auto-schedule onto a core outside the effective mask:
+		 * with the single-IOMMU DT such a core's MMU is bypassed */
+		if (!(rknpu_dev->core_mask & rknpu_core_mask(i)))
+			continue;
 		if (task_num > rknpu_dev->subcore_datas[i].task_num) {
 			core_index = i;
 			task_num = rknpu_dev->subcore_datas[i].task_num;
@@ -786,7 +790,7 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 		return -EINVAL;
 	}
 
-	if (args->core_mask > rknpu_dev->config->core_mask) {
+	if (args->core_mask > rknpu_dev->core_mask) {
 		LOG_ERROR("invalid rknpu core mask: %#x", args->core_mask);
 		return -EINVAL;
 	}
