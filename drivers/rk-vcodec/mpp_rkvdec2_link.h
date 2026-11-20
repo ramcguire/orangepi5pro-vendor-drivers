@@ -254,4 +254,9 @@ int rkvdec2_hard_ccu_iommu_fault_handle(struct iommu_domain *iommu,
 /* for special handle */
 int rkvdec_vdpu383_link_irq(struct mpp_dev *mpp);
 
+#if IS_ENABLED(CONFIG_KUNIT)
+/* Static without KUnit. */
+u32 rkvdec2_ccu_get_timeout_threshold(struct rkvdec2_task *task);
+#endif
+
 #endif

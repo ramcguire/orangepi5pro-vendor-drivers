@@ -10,6 +10,7 @@
 #include <linux/interrupt.h>
 #include <linux/pm_runtime.h>
 #include <linux/slab.h>
+#include <kunit/visibility.h>
 #include <soc/rockchip/pm_domains.h>
 
 #include "mpp_rkvdec2_link.h"
@@ -1504,7 +1505,7 @@ void rkvdec2_link_session_deinit(struct mpp_session *session)
 /* >=4K linked tasks: 0x59fffff is 120 ms at the 786.432 MHz ACLK. */
 #define RKVDEC2_CCU_TIMEOUT_120MS	(0x59fffff)
 
-static u32 rkvdec2_ccu_get_timeout_threshold(struct rkvdec2_task *task)
+VISIBLE_IF_KUNIT u32 rkvdec2_ccu_get_timeout_threshold(struct rkvdec2_task *task)
 {
 	u32 pixels = task->pixels;
 
@@ -1515,6 +1516,7 @@ static u32 rkvdec2_ccu_get_timeout_threshold(struct rkvdec2_task *task)
 	else
 		return RKVDEC2_CCU_TIMEOUT_120MS;
 }
+EXPORT_SYMBOL_IF_KUNIT(rkvdec2_ccu_get_timeout_threshold);
 
 int rkvdec2_attach_ccu(struct device *dev, struct rkvdec2_dev *dec)
 {

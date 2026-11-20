@@ -30,6 +30,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/nospec.h>
+#include <kunit/visibility.h>
 
 #include <soc/rockchip/pm_domains.h>
 
@@ -1179,7 +1180,7 @@ static void mpp_detach_workqueue(struct mpp_dev *mpp)
 	}
 }
 
-static int mpp_check_cmd_v1(__u32 cmd)
+VISIBLE_IF_KUNIT int mpp_check_cmd_v1(__u32 cmd)
 {
 	bool found;
 
@@ -1191,6 +1192,7 @@ static int mpp_check_cmd_v1(__u32 cmd)
 
 	return found ? 0 : -EINVAL;
 }
+EXPORT_SYMBOL_IF_KUNIT(mpp_check_cmd_v1);
 
 static inline int mpp_msg_is_last(struct mpp_request *req)
 {
@@ -1865,6 +1867,7 @@ mpp_task_attach_fd(struct mpp_task *task, int fd)
 
 	return mem_region;
 }
+EXPORT_SYMBOL_IF_KUNIT(mpp_task_attach_fd);
 
 int mpp_translate_reg_address(struct mpp_session *session,
 			      struct mpp_task *task, int fmt,
@@ -1976,6 +1979,7 @@ int mpp_check_req(struct mpp_request *req, int base,
 
 	return 0;
 }
+EXPORT_SYMBOL_IF_KUNIT(mpp_check_req);
 
 int mpp_extract_reg_offset_info(struct reg_offset_info *off_inf,
 				struct mpp_request *req)

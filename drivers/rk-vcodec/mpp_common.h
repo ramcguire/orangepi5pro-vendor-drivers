@@ -636,6 +636,10 @@ int mpp_translate_reg_address(struct mpp_session *session,
 
 int mpp_check_req(struct mpp_request *req, int base,
 		  int max_size, u32 off_s, u32 off_e);
+#if IS_ENABLED(CONFIG_KUNIT)
+/* Static without KUnit. */
+int mpp_check_cmd_v1(__u32 cmd);
+#endif
 int mpp_extract_reg_offset_info(struct reg_offset_info *off_inf,
 				struct mpp_request *req);
 int mpp_query_reg_offset_info(struct reg_offset_info *off_inf,

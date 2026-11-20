@@ -29,4 +29,15 @@ config ROCKCHIP_MPP_RKVENC2
 	help
 	  Bind both RK3588 RKVENC2 cores through the MPP request ABI.
 
+config ROCKCHIP_MPP_KUNIT_TEST
+	tristate "KUnit tests for the MPP service" if !KUNIT_ALL_TESTS
+	depends on KUNIT
+	default KUNIT_ALL_TESTS
+	help
+	  Tests for the request ABI, the ioctl command filter, the register
+	  request bounds and, with ROCKCHIP_MPP_RKVDEC2, the CCU timeout, as
+	  the mpp_kunit module. Loading it runs them and taints the kernel.
+	  With KUNIT on, the functions under test are exported in the
+	  EXPORTED_FOR_KUNIT_TESTING namespace.
+
 endif
