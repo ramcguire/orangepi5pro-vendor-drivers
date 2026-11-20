@@ -58,4 +58,14 @@ config ROCKCHIP_RGA_CMD_BUF_COUNT
 	  This option configures the number of command buffers (cmd_buf) that are
 	  pre-allocated by the RGA driver during initialization.
 
+config ROCKCHIP_RGA_KUNIT_TEST
+	tristate "KUnit tests for the multi-RGA driver" if !KUNIT_ALL_TESTS
+	depends on KUNIT
+	default KUNIT_ALL_TESTS
+	help
+	  Tests for the RGA request filter and the one-base-address rule for
+	  IOMMU-type cores, as the rga_kunit module. Loading it runs them and
+	  taints the kernel. It doesn't need rga3.ko, which only loads on
+	  a board with RGA cores.
+
 endif

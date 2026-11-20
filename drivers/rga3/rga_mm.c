@@ -625,16 +625,11 @@ static int rga_mm_map_virt_addr(struct rga_external_buffer *external_buffer,
 	}
 
 	if (scheduler->data->mmu == RGA_IOMMU) {
-		/*
-		 * IOMMU-type cores take one base address per plane, but a buffer can
-		 * still map as several IOVA runs, even with an unbounded segment size:
-		 * refuse it, or the core faults past the first.
-		 */
-		if (sgt->nents > 1) {
+		ret = rga_mm_check_sgt_single_base(sgt);
+		if (ret) {
 			rga_err("%s core[%d] rejecting virt-addr buffer va = 0x%lx: dma_map_sg produced %d non-mergeable segments (orig_nents = %d), cannot be given one hardware base address\n",
 				__func__, scheduler->core,
 				(unsigned long)virt_addr->addr, sgt->nents, sgt->orig_nents);
-			ret = -EOPNOTSUPP;
 			goto unmap_dma_buffer;
 		}
 

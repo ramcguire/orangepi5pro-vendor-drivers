@@ -64,4 +64,16 @@ int rga_mm_session_release_buffer(struct rga_session *session);
 int rga_mm_init(struct rga_mm **session);
 int rga_mm_remove(struct rga_mm **session);
 
+/*
+ * IOMMU-type cores take one base address per plane, but a buffer can
+ * still map as several IOVA runs, even with an unbounded segment size:
+ * refuse it, or the core faults past the first.
+ *
+ * Inline, so rga_kunit tests it without rga3.ko, which needs RGA cores to load.
+ */
+static inline int rga_mm_check_sgt_single_base(const struct sg_table *sgt)
+{
+	return sgt->nents > 1 ? -EOPNOTSUPP : 0;
+}
+
 #endif

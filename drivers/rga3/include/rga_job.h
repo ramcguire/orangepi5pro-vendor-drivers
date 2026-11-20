@@ -12,6 +12,7 @@
 #include <linux/dma-fence.h>
 
 #include "rga_drv.h"
+#include "rga_common.h"
 
 enum job_flags {
 	RGA_JOB_DONE			= 1 << 0,
@@ -31,7 +32,32 @@ int rga_job_mpi_commit(struct rga_req *rga_command_base, struct rga_request *req
 int rga_job_assign(struct rga_job *job);
 
 
-int rga_request_check(struct rga_user_request *req);
+/* Inline, so rga_kunit tests it without rga3.ko, which needs RGA cores to load. */
+static inline int rga_request_check(struct rga_user_request *req)
+{
+	if (req->id <= 0) {
+		rga_err("ID[%d]: request_id is invalid", req->id);
+		return -EINVAL;
+	}
+
+	if (req->task_num <= 0) {
+		rga_err("ID[%d]: invalid user request!\n", req->id);
+		return -EINVAL;
+	}
+
+	if (req->task_ptr == 0) {
+		rga_err("ID[%d]: task_ptr is NULL!\n", req->id);
+		return -EINVAL;
+	}
+
+	if (req->task_num > RGA_TASK_NUM_MAX) {
+		rga_err("ID[%d]: Only supports running %d tasks, now %d\n",
+			req->id, RGA_TASK_NUM_MAX, req->task_num);
+		return -EFBIG;
+	}
+
+	return 0;
+}
 struct rga_request *rga_request_lookup(struct rga_pending_request_manager *request_manager,
 				       uint32_t id);
 

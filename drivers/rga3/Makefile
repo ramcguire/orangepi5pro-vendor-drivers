@@ -7,3 +7,4 @@ rga3-$(CONFIG_ROCKCHIP_RGA_ASYNC) += rga_fence.o
 rga3-$(CONFIG_ROCKCHIP_RGA_DEBUGGER) += rga_debugger.o
 
 obj-$(CONFIG_ROCKCHIP_MULTI_RGA)	+= rga3.o
+obj-$(CONFIG_ROCKCHIP_RGA_KUNIT_TEST)	+= rga_kunit.o
