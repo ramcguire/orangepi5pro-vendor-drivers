@@ -2273,6 +2273,43 @@ failed:
 	return ret;
 }
 
+/* 0 if @np is unset, disabled or bound; puts @np. */
+static int mpp_wait_bound(struct device *dev, struct device_node *np)
+{
+	struct platform_device *pdev;
+	int ret = 0;
+
+	if (!np)
+		return 0;
+	if (of_device_is_available(np)) {
+		pdev = of_find_device_by_node(np);
+		if (!pdev || !device_is_bound(&pdev->dev))
+			ret = dev_err_probe(dev, -EPROBE_DEFER, "waiting for %pOF\n", np);
+		if (pdev)
+			put_device(&pdev->dev);
+	}
+	of_node_put(np);
+
+	return ret;
+}
+
+/*
+ * As modules, cores can probe before their CCU or core 0: the attach then
+ * fails, or reads core 0 while it is NULL. Defer until both are bound.
+ */
+int mpp_ccu_ready(struct device *dev, const char *stem)
+{
+	char alias[16];
+	int ret;
+
+	ret = mpp_wait_bound(dev, of_parse_phandle(dev->of_node, "rockchip,ccu", 0));
+	if (ret || of_alias_get_id(dev->of_node, stem) <= 0)
+		return ret;
+
+	snprintf(alias, sizeof(alias), "%s0", stem);
+	return mpp_wait_bound(dev, of_find_node_by_path(alias));
+}
+
 int mpp_dev_remove(struct mpp_dev *mpp)
 {
 	if (mpp->hw_ops->exit)

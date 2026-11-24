@@ -1935,6 +1935,10 @@ static int rkvdec2_core_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	irq_handler_t irq_proc = NULL;
 
+	ret = mpp_ccu_ready(dev, "rkvdec");
+	if (ret)
+		return ret;
+
 	dec = devm_kzalloc(dev, sizeof(*dec), GFP_KERNEL);
 	if (!dec)
 		return -ENOMEM;

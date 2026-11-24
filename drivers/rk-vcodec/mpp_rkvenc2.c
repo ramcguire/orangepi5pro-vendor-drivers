@@ -3074,6 +3074,10 @@ static int rkvenc_core_probe(struct platform_device *pdev)
 	struct rkvenc_dev *enc = NULL;
 	struct mpp_dev *mpp = NULL;
 
+	ret = mpp_ccu_ready(dev, "rkvenc");
+	if (ret)
+		return ret;
+
 	enc = devm_kzalloc(dev, sizeof(*enc), GFP_KERNEL);
 	if (!enc)
 		return -ENOMEM;
