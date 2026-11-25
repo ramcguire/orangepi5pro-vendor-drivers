@@ -108,6 +108,8 @@ static int npu_devfreq_target(struct device *dev, unsigned long *freq,
 	ret = dev_pm_opp_set_rate(dev, *freq);
 	clk_bulk_disable_unprepare(rknpu_dev->num_clks, rknpu_dev->clks);
 	if (!ret) {
+		rknpu_dev->rate_applied = true;
+		rknpu_dev->applied_freq = *freq;
 		rknpu_dev->current_freq = *freq;
 		if (rknpu_dev->devfreq)
 			rknpu_dev->devfreq->last_status.current_frequency =
@@ -131,7 +133,10 @@ void rknpu_devfreq_apply_pending(struct rknpu_device *rknpu_dev)
 		return;
 	rknpu_dev->freq_pending = false;
 	ret = dev_pm_opp_set_rate(rknpu_dev->dev, rknpu_dev->current_freq);
-	if (ret) {
+	if (!ret) {
+		rknpu_dev->rate_applied = true;
+		rknpu_dev->applied_freq = rknpu_dev->current_freq;
+	} else {
 		LOG_DEV_WARN(rknpu_dev->dev,
 			     "failed to set deferred rknpu freq %lu: %d\n",
 			     rknpu_dev->current_freq, ret);
@@ -140,6 +145,56 @@ void rknpu_devfreq_apply_pending(struct rknpu_device *rknpu_dev)
 	}
 }
 EXPORT_SYMBOL(rknpu_devfreq_apply_pending);
+
+/*
+ * opi5: TF-A runs every NPU OPP from the PVTPLL, inside PD_NPUTOP, which
+ * loses its setup when the domain goes off; the next power-on then hangs
+ * the SoC. Park at 200 MHz (GPLL) first, as the vendor kernel does. Only
+ * after a rate was applied: TF-A can't restore the boot rate.
+ * NPU on, devfreq_lock held. Fails if the clock is still on the PVTPLL.
+ */
+#define RKNPU_PARK_FREQ 200000000UL
+
+int rknpu_devfreq_park(struct rknpu_device *rknpu_dev)
+{
+	int ret;
+
+	if (!rknpu_dev->rate_applied || rknpu_dev->parked ||
+	    !rknpu_dev->num_clks)
+		return 0;
+	ret = clk_set_rate(rknpu_dev->clks[0].clk, RKNPU_PARK_FREQ);
+	if (ret) {
+		LOG_DEV_ERROR(rknpu_dev->dev,
+			      "failed to park rknpu clock at %lu: %d\n",
+			      RKNPU_PARK_FREQ, ret);
+		return ret;
+	}
+	rknpu_dev->parked = true;
+	return 0;
+}
+EXPORT_SYMBOL(rknpu_devfreq_park);
+
+/*
+ * opi5: restore the OPP core's last rate. NPU on, devfreq_lock held;
+ * before rknpu_devfreq_apply_pending().
+ */
+void rknpu_devfreq_unpark(struct rknpu_device *rknpu_dev)
+{
+	int ret;
+
+	if (!rknpu_dev->parked)
+		return;
+	rknpu_dev->parked = false;
+	ret = clk_set_rate(rknpu_dev->clks[0].clk, rknpu_dev->applied_freq);
+	if (ret) {
+		/* Still at the parked rate, on the CRU path. */
+		rknpu_dev->rate_applied = false;
+		LOG_DEV_WARN(rknpu_dev->dev,
+			     "failed to restore rknpu freq %lu: %d\n",
+			     rknpu_dev->applied_freq, ret);
+	}
+}
+EXPORT_SYMBOL(rknpu_devfreq_unpark);
 
 static int npu_devfreq_get_dev_status(struct device *dev,
 				      struct devfreq_dev_status *stat)

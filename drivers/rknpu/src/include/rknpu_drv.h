@@ -151,6 +151,10 @@ struct rknpu_device {
 	/* opi5: under devfreq_lock; see npu_devfreq_target() */
 	bool powered;
 	bool freq_pending;
+	/* opi5: under devfreq_lock; see rknpu_devfreq_park() */
+	bool rate_applied;
+	bool parked;
+	unsigned long applied_freq;
 	int bypass_irq_handler;
 	int bypass_soft_reset;
 	bool soft_reseting;

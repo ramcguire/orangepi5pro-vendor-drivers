@@ -1074,6 +1074,7 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)
 #ifndef FPGA_PLATFORM
 	/* opi5: see npu_devfreq_target() */
 	rknpu_dev->powered = true;
+	rknpu_devfreq_unpark(rknpu_dev);
 	rknpu_devfreq_apply_pending(rknpu_dev);
 	rknpu_devfreq_unlock(rknpu_dev);
 #endif
@@ -1115,6 +1116,14 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
 	/* opi5: from here devfreq only records the rate; see
 	 * npu_devfreq_target() */
 	rknpu_dev->powered = false;
+	/* opi5: the domains must not go off on the PVTPLL; see
+	 * rknpu_devfreq_park(). If it can't park, leave the NPU on. */
+	ret = rknpu_devfreq_park(rknpu_dev);
+	if (ret) {
+		rknpu_dev->powered = true;
+		rknpu_devfreq_unlock(rknpu_dev);
+		return ret;
+	}
 #endif
 
 	pm_runtime_put_sync(dev);
@@ -1137,6 +1146,7 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
 			LOG_DEV_ERROR(dev, "iommu still enabled\n");
 			pm_runtime_get_sync(dev);
 			rknpu_dev->powered = true;
+			rknpu_devfreq_unpark(rknpu_dev);
 			rknpu_devfreq_unlock(rknpu_dev);
 			return ret;
 		}
@@ -1729,8 +1739,20 @@ static int rknpu_suspend(struct device *dev)
 	if (ret)
 		return ret;
 
+	/* opi5: the domains go off in suspend; see rknpu_devfreq_park() */
+	rknpu_devfreq_lock(rknpu_dev);
+	ret = rknpu_devfreq_park(rknpu_dev);
+	rknpu_devfreq_unlock(rknpu_dev);
+	if (ret) {
+		rknpu_power_put(rknpu_dev);
+		return ret;
+	}
+
 	ret = pm_runtime_force_suspend(dev);
 	if (ret) {
+		rknpu_devfreq_lock(rknpu_dev);
+		rknpu_devfreq_unpark(rknpu_dev);
+		rknpu_devfreq_unlock(rknpu_dev);
 		rknpu_power_put(rknpu_dev);
 		return ret;
 	}
@@ -1742,6 +1764,11 @@ static int rknpu_resume(struct device *dev)
 {
 	struct rknpu_device *rknpu_dev = dev_get_drvdata(dev);
 
+	/* opi5: genpd powered the domains back on in resume_noirq;
+	 * the hold from rknpu_suspend() keeps them on. */
+	rknpu_devfreq_lock(rknpu_dev);
+	rknpu_devfreq_unpark(rknpu_dev);
+	rknpu_devfreq_unlock(rknpu_dev);
 	rknpu_power_put_delay(rknpu_dev);
 
 	return pm_runtime_force_resume(dev);
