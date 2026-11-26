@@ -2113,11 +2113,11 @@ static int rkvenc_procfs_init(struct mpp_dev *mpp)
 	mpp_procfs_create_common(enc->procfs, mpp);
 
 	/* for debug */
-	mpp_procfs_create_u32("aclk", 0644,
+	mpp_procfs_create_u32("aclk", 0444,
 			      enc->procfs, &enc->aclk_info.debug_rate_hz);
-	mpp_procfs_create_u32("clk_core", 0644,
+	mpp_procfs_create_u32("clk_core", 0444,
 			      enc->procfs, &enc->core_clk_info.debug_rate_hz);
-	mpp_procfs_create_u32("session_buffers", 0644,
+	mpp_procfs_create_u32("session_buffers", 0444,
 			      enc->procfs, &mpp->session_max_buffers);
 	/* for show session info */
 	proc_create_single_data("sessions-info", 0444,

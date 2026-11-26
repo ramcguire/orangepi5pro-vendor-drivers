@@ -952,19 +952,19 @@ static int rkvdec2_procfs_init(struct mpp_dev *mpp)
 	/* for common mpp_dev options */
 	mpp_procfs_create_common(dec->procfs, mpp);
 
-	mpp_procfs_create_u32("aclk", 0644,
+	mpp_procfs_create_u32("aclk", 0444,
 			      dec->procfs, &dec->aclk_info.debug_rate_hz);
-	mpp_procfs_create_u32("clk_core", 0644,
+	mpp_procfs_create_u32("clk_core", 0444,
 			      dec->procfs, &dec->core_clk_info.debug_rate_hz);
-	mpp_procfs_create_u32("clk_cabac", 0644,
+	mpp_procfs_create_u32("clk_cabac", 0444,
 			      dec->procfs, &dec->cabac_clk_info.debug_rate_hz);
-	mpp_procfs_create_u32("clk_hevc_cabac", 0644,
+	mpp_procfs_create_u32("clk_hevc_cabac", 0444,
 			      dec->procfs, &dec->hevc_cabac_clk_info.debug_rate_hz);
-	mpp_procfs_create_u32("session_buffers", 0644,
+	mpp_procfs_create_u32("session_buffers", 0444,
 			      dec->procfs, &mpp->session_max_buffers);
 	proc_create_single("perf_sel_offset", 0444,
 			   dec->procfs, rkvdec2_show_pref_sel_offset);
-	mpp_procfs_create_u32("task_count", 0644,
+	mpp_procfs_create_u32("task_count", 0444,
 			      dec->procfs, &mpp->task_index);
 
 	return 0;

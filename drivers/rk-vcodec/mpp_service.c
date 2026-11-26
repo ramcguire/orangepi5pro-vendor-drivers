@@ -375,11 +375,11 @@ static int mpp_procfs_init(struct mpp_service *srv)
 	proc_create_single_data("supports-device", 0444,
 				srv->procfs, mpp_show_support_device, srv);
 	srv->timing_en = 1;
-	mpp_procfs_create_u32("timing_en", 0644, srv->procfs, &srv->timing_en);
+	mpp_procfs_create_u32("timing_en", 0444, srv->procfs, &srv->timing_en);
 	/* show per device load info */
 	proc_create_single_data("load", 0444, srv->procfs, mpp_show_device_load, srv);
 	srv->load_interval = 0;
-	mpp_procfs_create_u32("load_interval", 0644, srv->procfs, &srv->load_interval);
+	mpp_procfs_create_u32("load_interval", 0444, srv->procfs, &srv->load_interval);
 
 	return 0;
 }

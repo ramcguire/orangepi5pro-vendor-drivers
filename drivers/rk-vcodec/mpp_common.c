@@ -2721,24 +2721,10 @@ static int fops_open_u32(struct inode *inode, struct file *file)
 	return single_open(file, fops_show_u32, pde_data(inode));
 }
 
-static ssize_t fops_write_u32(struct file *file, const char __user *buf,
-			      size_t count, loff_t *ppos)
-{
-	int rc;
-	struct seq_file *priv = file->private_data;
-
-	rc = kstrtou32_from_user(buf, count, 0, priv->private);
-	if (rc)
-		return rc;
-
-	return count;
-}
-
 static const struct proc_ops procfs_fops_u32 = {
 	.proc_open = fops_open_u32,
 	.proc_read = seq_read,
 	.proc_release = single_release,
-	.proc_write = fops_write_u32,
 };
 
 struct proc_dir_entry *
@@ -2750,7 +2736,7 @@ mpp_procfs_create_u32(const char *name, umode_t mode,
 
 void mpp_procfs_create_common(struct proc_dir_entry *parent, struct mpp_dev *mpp)
 {
-	mpp_procfs_create_u32("disable_work", 0644, parent, &mpp->disable);
-	mpp_procfs_create_u32("timing_check", 0644, parent, &mpp->timing_check);
+	mpp_procfs_create_u32("disable_work", 0444, parent, &mpp->disable);
+	mpp_procfs_create_u32("timing_check", 0444, parent, &mpp->timing_check);
 }
 #endif

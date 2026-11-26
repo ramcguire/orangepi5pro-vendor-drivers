@@ -789,7 +789,7 @@ int rkvdec2_link_procfs_init(struct mpp_dev *mpp)
 	link_dec->statistic_count = 0;
 
 	if (dec->procfs)
-		mpp_procfs_create_u32("statistic_count", 0644,
+		mpp_procfs_create_u32("statistic_count", 0444,
 				      dec->procfs, &link_dec->statistic_count);
 
 	return 0;
