@@ -2,3 +2,4 @@
 /out/
 *.deb
 mise.local.toml
+/.worktrees/
