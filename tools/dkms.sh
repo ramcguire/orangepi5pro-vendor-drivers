@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# The drivers-only DKMS package:
+#
+#   tools/dkms.sh src [out] [--against tree]      # out defaults to out/src
+#   tools/dkms.sh version
+#   tools/dkms.sh check [package[=version] ...]   # default: linux-headers-current-rockchip64
+#
+# src: the drivers' sources from our patches alone, applied to an empty tree (the Makefile
+# runs it on the board, so git and bash only). --against fails unless a patched tree gives
+# the same files and dkms/rknpu/governor.h is still the tree's.
+#
+# version: v6.18.63-1 gives 6.18.63.1, then +<n>.g<commit>[.dirty]; untagged 0+g<commit>,
+# without git 0. $GIT_DESCRIBE stands in for git describe.
+#
+# check: on a throwaway arm64 system, install Armbian's headers from $ARMBIAN_APT (default
+# apt.armbian.com) and the package, build it for each kernel, apply the overlays to the
+# matching linux-dtb's DTB, then remove it.
+set -euo pipefail
+# shellcheck source=tools/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+name=orangepi5pro-vendor-drivers
+
+usage() {
+	sed -n '2,6p' "$0" >&2
+	exit 2
+}
+
+# <package> <tree path> [path in the package]; a directory's contents go to the top.
+files=(
+	"rk-vcodec drivers/media/platform/rockchip/mpp"
+	"rk-vcodec include/uapi/linux/rk-mpp.h include/uapi/linux/rk-mpp.h"
+	"rga3 drivers/media/platform/rockchip/rga/rga3"
+	"rknpu drivers/rknpu"
+)
+
+# sources <tree> <dst>: the packages from a patched tree, plus ours from dkms/.
+sources() {
+	local tree=$1 dst=$2 entry pkg path to dir
+	rm -rf "$dst"
+	for entry in "${files[@]}"; do
+		read -r pkg path to <<< "$entry"
+		if [[ -n $to ]]; then
+			mkdir -p "$(dirname "$dst/$pkg/$to")"
+			cp "$tree/$path" "$dst/$pkg/$to"
+		else
+			mkdir -p "$dst/$pkg"
+			cp -R "$tree/$path/." "$dst/$pkg"
+		fi
+	done
+	# Our copies of the kernel's governor headers: headers packages don't ship drivers/.
+	cp "$here/dkms/rknpu/governor.h" "$here/dkms/rknpu/devfreq-governor.h" "$dst/rknpu/src/include/compat/linux/"
+	for dir in "$dst"/*/; do
+		rm -f "$dir/Kconfig" "$dir"/*_kunit.c
+		pkg=$(basename "$dir")
+		[[ -f $here/dkms/$pkg/Kbuild ]] || continue
+		# Ours includes the driver's, as Makefile.
+		[[ -f $dir/Makefile ]] || mv "$dir/Kbuild" "$dir/Makefile"
+		cp "$here/dkms/$pkg/Kbuild" "$dir"
+	done
+}
+
+src() {
+	local dst=$out/src against='' entry pkg path to p
+	local -a includes=()
+	while [[ $# -gt 0 ]]; do
+		case $1 in
+		--against) against=${2:?tree}; shift 2 ;;
+		*) dst=$1; shift ;;
+		esac
+	done
+	[[ -d $patchdir ]] || die "no $patchdir for kernel $kernel"
+
+	for entry in "${files[@]}"; do
+		read -r pkg path to <<< "$entry"
+		# A file, or a directory's files (* crosses /).
+		if [[ -n $to ]]; then includes+=("--include=$path"); else includes+=("--include=$path/*"); fi
+	done
+	# Outside any repository, so paths are the tree's.
+	mkdir "$tmp/tree"
+	for p in "$patchdir"/zz-opi5-*.patch; do
+		git -C "$tmp/tree" apply --whitespace=nowarn "${includes[@]}" "$p" || die "${p##*/} doesn't apply"
+	done
+	sources "$tmp/tree" "$dst"
+
+	if [[ -n $against ]]; then
+		sources "$against" "$tmp/against"
+		diff -r "$tmp/against" "$dst" || die "the patches alone differ from $against"
+		# Our copy, which sources() puts on both sides, against the kernel's.
+		diff "$against/drivers/devfreq/governor.h" "$here/dkms/rknpu/governor.h" ||
+			die "dkms/rknpu/governor.h differs from $against's; copy it"
+		echo "dkms: the patches alone match $against"
+	fi
+	give_back "$dst"
+	echo "$(cd "$dst" && echo *) in $dst"
+}
+
+version() {
+	local describe re version commit
+	local -a extra=()
+	describe=${GIT_DESCRIBE:-$(git -C "$here" -c safe.directory="$here" describe --tags --match 'v*' --dirty 2> /dev/null || true)}
+	re='^v([0-9.]+)-([0-9]+)(-([0-9]+)-g([0-9a-f]+))?(-dirty)?$'
+	if [[ $describe =~ $re ]]; then
+		version=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
+		[[ -z ${BASH_REMATCH[3]} ]] || extra+=("${BASH_REMATCH[4]}" "g${BASH_REMATCH[5]}")
+		[[ -z ${BASH_REMATCH[6]} ]] || extra+=(dirty)
+		if [[ ${#extra[@]} -gt 0 ]]; then
+			version+=+$(IFS=.; echo "${extra[*]}")
+		fi
+	elif commit=$(git -C "$here" -c safe.directory="$here" rev-parse --short=12 HEAD 2> /dev/null); then
+		version=0+g$commit
+	else
+		version=0
+	fi
+	echo "$version"
+}
+
+check() {
+	local repo=${ARMBIAN_APT:-https://apt.armbian.com} suite=${ARMBIAN_SUITE:-trixie}
+	local check=$out/dkms-check status=0 spec pkg ver kernel deb dtb logs make_log ours v overlays
+	local -a specs=("$@") pkgs=() kernels=() dtbs=()
+	[[ ${#specs[@]} -gt 0 ]] || specs=("linux-headers-$branch-$family")
+	[[ $(uname -m) == aarch64 ]] || die "needs arm64 (mise run dkms-check)"
+
+	export DEBIAN_FRONTEND=noninteractive
+	apt-get update -qq
+	# The headers' postinst needs the compiler and pahole; dtc for the overlays, git for make deb.
+	apt-get install -y -qq --no-install-recommends ca-certificates curl dkms gcc make bc \
+		bison flex libssl-dev libelf-dev python3 kmod dwarves device-tree-compiler git > /dev/null
+	mkdir -p /etc/apt/keyrings "$check"
+	# Beta is signed with the same key.
+	curl -fsSL --retry 5 --retry-all-errors -o /etc/apt/keyrings/armbian.asc https://apt.armbian.com/armbian.key
+	cat > /etc/apt/sources.list.d/armbian.sources << EOF
+Types: deb
+URIs: $repo
+Suites: $suite
+Components: main
+Signed-By: /etc/apt/keyrings/armbian.asc
+EOF
+	apt-get update -qq
+	for spec in "${specs[@]}"; do pkgs+=("${spec%%=*}"); done
+	apt-get install -y -qq --no-install-recommends "${specs[@]}" > "$check/headers.log" 2>&1 ||
+		{ cat "$check/headers.log" >&2; exit 1; }
+	for pkg in "${pkgs[@]}"; do
+		ver=$(dpkg-query -W -f '${Version}' "$pkg")
+		kernel=$(dpkg-query -L "$pkg" | sed -n 's|^/usr/src/linux-headers-\([^/]*\)$|\1|p' | head -1)
+		echo "$pkg $ver: $kernel"
+		kernels+=("$kernel")
+		# The DTB package of the same version, as root: apt's sandbox user can't write in $tmp.
+		mkdir "$tmp/$pkg"
+		(cd "$tmp/$pkg" && apt-get download -qq -o APT::Sandbox::User=root "linux-dtb-${pkg#linux-headers-}=$ver")
+		dtbs+=("$tmp/$pkg"/*.deb)
+	done
+
+	# A stand-in armbianEnv.txt with another overlay, which the package must keep.
+	mkdir -p /boot
+	printf 'verbosity=1\nuser_overlays=other\n' > /boot/armbianEnv.txt
+	v=$(version)
+	make -s -C "$here" deb OUT="$out" VERSION="$v" > /dev/null
+	ours=$out/${name}_${v}_all.deb
+	apt-get install -y -qq "$ours" > "$check/install.log" 2>&1 || { cat "$check/install.log" >&2; exit 1; }
+	echo "${ours##*/}: installed"
+
+	for kernel in "${kernels[@]}"; do
+		logs=$check/$kernel
+		rm -rf "$logs"
+		mkdir -p "$logs"
+		echo "== $kernel"
+		for pkg in "${packages[@]}"; do
+			make_log=/var/lib/dkms/$pkg/$v/build/make.log
+			# --force: the postinst may have built it for the newest kernel already.
+			if dkms build --force -m "$pkg" -v "$v" -k "$kernel" --kernelsourcedir "/usr/src/linux-headers-$kernel" \
+				> "$logs/$pkg.log" 2>&1; then
+				cp "/var/lib/dkms/$pkg/$v/$kernel/$(uname -m)/module/"*.ko* "$logs/"
+				echo "$pkg $v: ok"
+			else
+				status=1
+				echo "$pkg $v: FAILED ($logs/$pkg.log)"
+			fi
+			[[ ! -f $make_log ]] || cat "$make_log" >> "$logs/$pkg.log"
+			grep -hE 'warning:|WARNING:|error:' "$make_log" 2> /dev/null |
+				grep -v 'the compiler differs' | sed "s|^|  $pkg: |" || true
+		done
+	done
+
+	# Fails on a label or path the overlays need that Armbian's DTB lacks.
+	for deb in "${dtbs[@]}"; do
+		rm -rf "$tmp/dtb"
+		dpkg-deb -x "$deb" "$tmp/dtb"
+		dtb=$(find "$tmp/dtb" -name "$board_dt.dtb" | head -1)
+		if [[ -z $dtb ]]; then
+			status=1
+			echo "${deb##*/}: no $board_dt.dtb"
+		elif fdtoverlay -i "$dtb" -o "$tmp/merged.dtb" /boot/overlay-user/*.dtbo 2> "$check/overlays.log"; then
+			echo "${deb##*/}: overlays ok"
+		else
+			status=1
+			echo "${deb##*/}: overlays FAILED"
+			sed 's/^/  /' "$check/overlays.log"
+		fi
+	done
+
+	overlays=$(sed -n 's/^user_overlays=//p' /boot/armbianEnv.txt)
+	[[ $overlays == "other ${board_dt}-mpp ${board_dt}-npu" ]] || { status=1; echo "user_overlays after install: $overlays"; }
+
+	# Its prerm: DKMS forgets ours, user_overlays keeps only the other.
+	apt-get remove -y -qq "$name" > "$check/remove.log" 2>&1 || { cat "$check/remove.log" >&2; status=1; }
+	overlays=$(sed -n 's/^user_overlays=//p' /boot/armbianEnv.txt)
+	[[ $overlays == other ]] || { status=1; echo "user_overlays after removal: $overlays"; }
+	if dkms status | grep -qE "^($(IFS='|'; echo "${packages[*]}"))/"; then
+		status=1
+		echo "$name: still in DKMS after removal"
+	fi
+
+	give_back "$check" "$out"/dtbo "$out/${name}_"*.deb
+	exit "$status"
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+src) src "$@" ;;
+version) version ;;
+check) check "$@" ;;
+*) usage ;;
+esac

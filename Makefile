@@ -6,13 +6,13 @@
 #   sudo make uninstall
 #   make deb              # out/orangepi5pro-vendor-drivers_<version>_all.deb
 #
-# The sources come from our patches alone (tools/dkms-src.sh, into $(OUT)/src/); overlays/
+# The sources come from our patches alone (tools/dkms.sh src, into $(OUT)/src/); overlays/
 # is generated from dt/ and committed (mise run overlays).
 
 NAME := orangepi5pro-vendor-drivers
 PACKAGES := rk-vcodec rga3 rknpu
 ifndef VERSION
-VERSION := $(shell tools/version.sh)
+VERSION := $(shell tools/dkms.sh version)
 endif
 OUT ?= out
 root := $(abspath $(OUT))/deb
@@ -25,7 +25,7 @@ overlays := $(notdir $(basename $(dtbos)))
 all: src $(dtbos)
 
 src:
-	tools/dkms-src.sh $(abspath $(OUT))/src
+	tools/dkms.sh src $(abspath $(OUT))/src
 
 $(OUT)/dtbo/%.dtbo: overlays/%.dts
 	@mkdir -p $(@D)

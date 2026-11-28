@@ -1,22 +1,20 @@
 #!/usr/bin/env bash
-# A Markdown report for an Armbian or kernel bump, after tools/patch.sh (mise run check):
+# A Markdown report for an Armbian or kernel bump, from the last `mise run check`:
 #
-#   tools/bump-report.sh [build] [--update]   # build: modules.sh's O= tree, default work/check-build
+#   tools/bump-report.sh [build] [--update]   # build: the O= tree, default work/check-build
 #
-# 1. Armbian patches that didn't apply, and whether each is already in the kernel (it
-#    reverse-applies there): then the kernel ran ahead of Armbian's tag.
-# 2. Armbian patches that touch files ours touch.
-# 3. New commits in the vendor sources since the pins in our patches' Origin: lines, limited
-#    to the files we import where the source has them.
-# 4. The kernel config's MPP/RGA/NPU, IOMMU, devfreq and lockup-detector symbols against
-#    tools/config-baseline.txt; --update rewrites that file from build/.config.
+# 1. Armbian patches that didn't apply, and whether the kernel already has each (it
+#    reverse-applies): then the kernel ran ahead of Armbian's tag.
+# 2. Armbian patches touching files ours touch.
+# 3. New vendor commits since the pins in our patches' Origin: lines, to the files we import.
+# 4. Drift in the config symbols that matter to our drivers and to hangs, against
+#    tools/config-baseline.txt; --update rewrites it from build/.config.
 #
-# Reads Armbian's last patching run (refs/opi5/attempt, kept by patch.sh, failed or not).
+# Sections 1 and 2 read Armbian's last patching run, failed or not (refs/opi5/attempt).
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-armbian=${ARMBIAN_DIR:-$here/work/armbian}
-conf=$here/userpatches/config-opi5.conf
+# shellcheck source=tools/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 baseline=$here/tools/config-baseline.txt
 build=$here/work/check-build
 update=
@@ -26,10 +24,7 @@ for arg; do
 		*) build=$arg ;;
 	esac
 done
-patchdirs=("$here"/userpatches/kernel/archive/rockchip64-*)
-dir=${patchdirs[0]##*/}
-kernel=$(sed -n 's/^declare -g KERNELBRANCH=tag:v//p' "$conf")
-bare=$(bash "$here/tools/kernel-git.sh" "$armbian" 2> /dev/null || true)
+bare=$(kernel_git 2> /dev/null || true)
 # The symbols whose drift matters for our drivers and for hangs.
 symbols='ROCKCHIP|RK_|RKNPU|RGA|MPP|IOMMU|DEVFREQ|DMA_HEAP|DMABUF|LOCKUP|HUNG_TASK|WQ_WATCHDOG|RCU_CPU_STALL'
 
@@ -38,17 +33,14 @@ config_symbols() {
 }
 
 if [[ -n $update ]]; then
-	[[ -f $build/.config ]] || { echo "bump-report.sh: no $build/.config; run mise run check first" >&2; exit 1; }
+	[[ -f $build/.config ]] || die "no $build/.config; run mise run check first"
 	config_symbols "$build/.config" > "$baseline"
-	[[ $EUID -ne 0 ]] || chown --reference="$here" "$baseline"
+	give_back "$baseline"
 	echo "$(wc -l < "$baseline") symbols from $build/.config in ${baseline#"$here"/}"
 	exit 0
 fi
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-
-echo "## Bump report: Armbian $(sed -n 's/^ARMBIAN_TAG=//p' "$here/build.sh"), kernel $kernel"
+echo "## Bump report: Armbian $armbian_tag, kernel $kernel"
 echo
 
 ref=
@@ -92,7 +84,7 @@ else
 		echo "| --- | --- | --- |"
 		while IFS=$'\t' read -r name status; do
 			file=
-			for d in "$here/userpatches/kernel/archive/$dir" "$armbian/patch/kernel/archive/$dir"; do
+			for d in "$patchdir" "$armbian/patch/kernel/archive/${patchdir##*/}"; do
 				if [[ -f $d/$name.patch ]]; then file=$d/$name.patch; break; fi
 			done
 			if [[ -z $file ]]; then
@@ -134,7 +126,7 @@ fi
 echo "### 3. Vendor sources since our pins"
 echo
 # Origin: <url> <pin> [(<branch>)], and the files each patch adds or changes.
-for f in "$here/userpatches/kernel/archive/$dir"/*.patch; do
+for f in "$patchdir"/*.patch; do
 	origin=$(grep -m1 -oE '^Origin: https://github\.com/[^ ]+ [0-9a-f]{7,40}( \([^)]+\))?' "$f") || continue
 	sed -n 's|^+++ b/||p' "$f" | sed "s|^|${origin#Origin: }\t|"
 done | LC_ALL=C sort -u > "$tmp/origins"
@@ -144,8 +136,8 @@ cut -f1 "$tmp/origins" | LC_ALL=C sort -u | while read -r url pin branch; do
 	name=${url#https://github.com/}
 	repo=$tmp/repo-${name//\//-}
 	if [[ -n $branch ]]; then
-		# A whole kernel: commits and trees from before the pin only. Commit dates there are out
-		# of order, so from 90 days before its author date.
+		# A whole kernel: from 90 days before the pin's author date, as its commit dates
+		# are out of order.
 		since=$(curl -fsSL --retry 3 "https://api.github.com/repos/$name/commits/$pin" |
 			grep -oE '"date": *"[^"]+"' | sed -n '1s/.*"\([^"]*\)"$/\1/p') || true
 		[[ -n $since ]] || { echo "- $url: no date for \`$pin\`"; continue; }

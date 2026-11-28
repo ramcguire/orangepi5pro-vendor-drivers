@@ -100,10 +100,9 @@ function pre_package_kernel_image__opi5_check_config() {
 	display_alert "opi5" "all ${#OPI5_KERNEL_CONFIG[@]} kernel options in the final .config" "info"
 }
 
-# U-Boot: the zz-opi5-* patches in u-boot/<Armbian's BOOTPATCHDIR>/board_orangepi5pro/
-# power the PCIe slot off before Linux, without which the YT6801 Ethernet fails to train on
-# about half of the boots. Armbian only applies them while its BOOTPATCHDIR matches ours, so
-# fail if a bump moved U-Boot on and left them behind. Runs in the patched source.
+# U-Boot: our patches power the PCIe slot off before Linux, without which the YT6801
+# Ethernet fails to train on about half of the boots. Armbian applies them only from its
+# BOOTPATCHDIR, so fail if a bump moved U-Boot on without them. Runs in the patched source.
 function pre_config_uboot_target__opi5_check_patches() {
 	[[ "${BOARD}" == orangepi5pro && "${BRANCH}" != vendor* ]] || return 0
 	grep -q '^static int rockchip_pcie_remove(' drivers/pci/pcie_dw_rockchip.c &&

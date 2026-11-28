@@ -43,12 +43,7 @@ jobs:
 
       - name: Check the tag against the kernel pin
         if: env.TAG != ''
-        run: |
-          kernel=$(sed -n 's/^declare -g KERNELBRANCH=tag:v//p' userpatches/config-opi5.conf)
-          if [[ -z $kernel || $TAG != "v$kernel-"* || ! ${TAG#"v$kernel-"} =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::tag $TAG doesn't match the pinned kernel: expected v${kernel:-?}-<n>"
-            exit 1
-          fi
+        run: tools/release.sh check "$TAG"
 
       - name: Free disk space
         run: |
@@ -78,23 +73,14 @@ jobs:
         run: mise run build -- SHOW_CCACHE=yes ${{ inputs.debug && 'OPI5_DEBUG=yes' || '' }}
 
       # Only main saves (a tag's caches are its own), and before KUnit, which doesn't
-      # change it. Written as root in the container.
-      - name: Own ccache
-        if: steps.build.outcome == 'success' && github.ref == 'refs/heads/main' && !inputs.debug
-        run: sudo chown -R "$(id -u):$(id -g)" work/armbian/cache/ccache
-
+      # change it.
       - if: steps.build.outcome == 'success' && github.ref == 'refs/heads/main' && !inputs.debug
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/save-cache
         with:
           path: work/armbian/cache/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
-
-      - name: Delete superseded ccaches
-        if: steps.build.outcome == 'success' && github.ref == 'refs/heads/main' && !inputs.debug
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: ${{ steps.ccache.outputs.cache-primary-key }}
-        run: tools/cache-prune.sh ccache- "$KEY"
+          prefix: ccache-
+          owned: work/armbian/cache/ccache
 
       # Boots the package's kernel in QEMU; the logs go into the uploaded out/kunit/.
       - name: KUnit
@@ -149,7 +135,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd out && sha256sum --check SHA256SUMS)
-          tools/release-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
+          tools/release.sh notes "$TAG" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \

@@ -61,7 +61,7 @@ To undo it: `dd if=/root/bootarea.img of="$dev" bs=32k skip=1 seek=1 count=511 c
 - `build -- OPI5_DEBUG=yes`: a test kernel with KASAN, UBSAN, lockdep and DMA API checks, for `kunit` and the abuse tests. Not for release.
 - `overlays`: `dt/` as overlays for Armbian's DTB, into `overlays/` (committed) and `out/overlays/`. Fails unless they reproduce our DTB, node order included.
 - `deb`: the drivers-only package (`make deb`). `dkms-check`: installs it against Armbian's headers packages (`package[=version]`, default the newest `current`), checks the build and the overlays, and removes it.
-- `queue-import`, `shell`, `queue-export`: edit the patches as git commits (`tools/queue.sh`).
+- `queue-import`, `shell`, `queue-export`: edit the patches as git commits (`tools/kernel.sh queue`).
 - `tests` (the abuse tests, static arm64), `bump-report`, `lint`, `renovate-check`, `clean`.
 
 **CI.** `check.yml` runs `check` on every push and every third day, skipping Armbian's patching while nothing it depends on changed, and runs `dkms-check` against Armbian's newest `current` and `edge` on apt and `current` on beta.armbian.com, where kernels land first (`edge`, and beta outside the schedule, only warn). A scheduled failure opens an issue, closed by the next pass. On `main`, `release.yml` releases when `userpatches/`, `build.sh`, the drivers-only package or the builder image changed: `build.yml` builds and runs `kunit`, then tags `v<kernel>-<n>` and publishes notes from the commits (`cliff.toml`). A tag pushed by hand releases too. Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org), checked by hk locally and `pr-title.yml`; pull requests are squash-merged.

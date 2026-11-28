@@ -1,5 +1,5 @@
 # On each push to main, releases if what the packages are built from changed
-# (tools/release-plan.sh): build.yml builds and runs KUnit, then creates the tag and the
+# (tools/release.sh plan): build.yml builds and runs KUnit, then creates the tag and the
 # release, so a tag never points at a failed build.
 name: Release
 
@@ -33,7 +33,7 @@ jobs:
         id: plan
         run: |
           status=0
-          tools/release-plan.sh > "$RUNNER_TEMP/plan" 2> "$RUNNER_TEMP/why" || status=$?
+          tools/release.sh plan > "$RUNNER_TEMP/plan" 2> "$RUNNER_TEMP/why" || status=$?
           cat "$RUNNER_TEMP/why" "$RUNNER_TEMP/plan"
           [[ $status -eq 0 ]] || exit "$status"
           cat "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
