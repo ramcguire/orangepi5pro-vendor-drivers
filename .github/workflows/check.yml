@@ -26,9 +26,9 @@ jobs:
       contents: read
       actions: write # Deletes superseded caches.
     env:
-      # The kernel git with patch.sh's patched result and key: with the same patches and
-      # Armbian, patch.sh skips Armbian's patching (11 minutes). Worktrees aren't kept;
-      # Armbian recreates them. Plus ccache for the drivers.
+      # The kernel git with kernel.sh patch's result and key: with the same patches and
+      # Armbian, it skips Armbian's patching (11 minutes). Worktrees aren't kept; Armbian
+      # recreates them. Plus ccache for the drivers.
       CACHE_PATHS: |
         work/armbian/cache/git-bare
         !work/armbian/cache/git-bare/*/.git/worktrees
@@ -74,23 +74,14 @@ jobs:
         run: mise run bump-report >> "$GITHUB_STEP_SUMMARY"
 
       # Only main saves: a pull request's caches are its own, and would only crowd out
-      # main's under the repository's limit. Written as root in the container.
-      - name: Own the caches
-        if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: sudo chown -R "$(id -u):$(id -g)" work/armbian/cache
-
+      # main's under the repository's limit.
       - if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/save-cache
         with:
           path: ${{ env.CACHE_PATHS }}
           key: ${{ steps.cache.outputs.cache-primary-key }}
-
-      - name: Delete superseded caches
-        if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: ${{ steps.cache.outputs.cache-primary-key }}
-        run: tools/cache-prune.sh check- "$KEY"
+          prefix: check-
+          owned: work/armbian/cache
 
   # The package against Armbian's newest headers and DTB: on apt, and on beta, where they
   # land before apt. Edge, and beta outside the schedule, only warn.

@@ -1,13 +1,30 @@
-# git-cliff (https://git-cliff.org): the changes section of the release notes
-# (tools/release-notes.sh), from conventional commits. CI and docs commits are left out.
+# git-cliff (https://git-cliff.org): the release notes (tools/release.sh notes), with the
+# changes from conventional commits. CI and docs commits are left out. KERNEL and
+# ARMBIAN_TAG come from the environment.
 
 [changelog]
 body = """
+Linux {{ get_env(name="KERNEL") }} with Armbian {{ get_env(name="ARMBIAN_TAG") }}, for the Orange Pi 5 Pro. On an Armbian `current` install:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+apt install ./linux-image-*.deb ./linux-dtb-*.deb ./linux-headers-*.deb
+apt-mark hold linux-image-current-rockchip64 linux-dtb-current-rockchip64 linux-headers-current-rockchip64
+reboot
+```
+
+`linux-u-boot-orangepi5pro-current` is Armbian's U-Boot with the fix for the Ethernet missing on about half of the boots. It doesn't depend on the kernel, and installing it doesn't write it to the boot device. See the README's U-Boot section.
+
+To build it yourself, extract `opi5-userpatches-{{ version }}.tar.gz` into armbian/build at {{ get_env(name="ARMBIAN_TAG") }} and run `./compile.sh opi5 kernel` and `./compile.sh opi5 uboot`.
+
+## Changes{% if previous.version %} since {{ previous.version }}{% endif %}
 {% for group, commits in commits | group_by(attribute="group") %}
 ### {{ group | striptags | trim }}
 {% for commit in commits %}
 - {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message | upper_first }}{% if commit.breaking %} (**breaking**){% endif %} ({{ commit.id | truncate(length=12, end="") }})
 {%- endfor %}
+{% else %}
+No changes listed: a rebuild.
 {% endfor %}
 """
 trim = true
@@ -15,6 +32,7 @@ trim = true
 [git]
 conventional_commits = true
 filter_unconventional = true
+tag_pattern = "^v[0-9]+\\.[0-9]+(\\.[0-9]+)?-[0-9]+$"
 # The HTML comments order the groups and are stripped from the headings. CI changes don't
 # change the packages.
 commit_parsers = [

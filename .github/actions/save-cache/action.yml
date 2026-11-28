@@ -1,0 +1,45 @@
+# Save a cache from main and delete main's older caches under the same prefix: once a newer
+# one is saved they're superseded, and would only crowd out the others under the
+# repository's cache limit. The job needs actions: write.
+name: Save cache
+description: Own, save and prune a cache written as root in the builder image
+inputs:
+  path:
+    description: The cache's paths, as actions/cache takes them
+    required: true
+  key:
+    description: The key to save under
+    required: true
+  prefix:
+    description: The key prefix whose other caches to delete
+    required: true
+  owned:
+    description: The directory to take back from root before saving
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Own the cache
+      shell: bash
+      env:
+        OWNED: ${{ inputs.owned }}
+      run: sudo chown -R "$(id -u):$(id -g)" "$OWNED"
+
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+
+    - name: Delete superseded caches
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PREFIX: ${{ inputs.prefix }}
+        KEY: ${{ inputs.key }}
+      run: |
+        gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$PREFIX" --limit 100 --json id,key \
+          --jq '.[] | select(.key != env.KEY) | "\(.id) \(.key)"' |
+          while read -r id key; do
+            echo "deleting superseded cache $key"
+            gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
+          done

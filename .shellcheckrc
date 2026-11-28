@@ -1,0 +1,2 @@
+# Follow `source` into tools/lib.sh (paths from the repository root).
+external-sources=true
