@@ -862,6 +862,15 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 		goto err_put;
 	}
 
+	/*
+	 * opi5: commit fails without PC mode, but a job queued behind a busy
+	 * core isn't committed yet, so it was freed while still queued.
+	 */
+	if (!(args->flags & RKNPU_JOB_PC)) {
+		LOG_ERROR("only PC mode jobs are supported\n");
+		goto err_put;
+	}
+
 	if (args->core_mask > rknpu_dev->core_mask) {
 		LOG_ERROR("invalid rknpu core mask: %#x", args->core_mask);
 		goto err_put;
