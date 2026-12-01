@@ -1282,6 +1282,7 @@ static int rknpu_register_irq(struct platform_device *pdev,
 				      config->irqs[i].name, ret);
 			return ret;
 		}
+		rknpu_dev->subcore_datas[i].irq = irq;
 	}
 #endif
 

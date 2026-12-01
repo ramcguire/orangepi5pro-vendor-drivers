@@ -100,6 +100,7 @@ struct rknpu_subcore_data {
 	struct rknpu_job *job;
 	int64_t task_num;
 	struct rknpu_timer timer;
+	int irq; /* opi5: for rknpu_job_abort() */
 };
 
 /**
