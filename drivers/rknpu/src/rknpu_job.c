@@ -904,6 +904,15 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 		goto err_put;
 	}
 
+	/*
+	 * opi5: async jobs race their own timeout and completion, and power
+	 * is dropped under them. librknnrt only submits blocking jobs.
+	 */
+	if (args->flags & RKNPU_JOB_NONBLOCK) {
+		LOG_ERROR("only blocking jobs are supported\n");
+		goto err_put;
+	}
+
 	if (args->core_mask > rknpu_dev->core_mask) {
 		LOG_ERROR("invalid rknpu core mask: %#x", args->core_mask);
 		goto err_put;
