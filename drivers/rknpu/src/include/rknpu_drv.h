@@ -190,6 +190,8 @@ struct rknpu_device {
 struct rknpu_session {
 	struct rknpu_device *rknpu_dev;
 	struct list_head list;
+	/* opi5: the last buffer handle given out, under rknpu_dev->lock. */
+	__u64 last_handle;
 };
 
 int rknpu_power_get(struct rknpu_device *rknpu_dev);

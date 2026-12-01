@@ -244,9 +244,7 @@
  * with zeros before the job commit, the NC read still bypasses it.
  *
  * struct rknpu_mem_buf wraps rknpu_mem_object with the fields needed for
- * teardown.  rknpu_mem_object MUST remain the first member so that
- * (struct rknpu_mem_object *)obj_addr is the same address as
- * (struct rknpu_mem_buf *)obj_addr.
+ * teardown.
  */
 
 #include <linux/anon_inodes.h>
@@ -297,10 +295,8 @@ static atomic64_t rknpu_iova_cursor = ATOMIC64_INIT(RKNPU_IOVA_BASE);
 /*
  * rknpu_mem_buf — private per-allocation state.
  *
- * mem MUST be the first member: the submit path in rknpu_job.c does
- *   task_obj = (struct rknpu_mem_object *)(uintptr_t)task_obj_addr
- * where task_obj_addr == obj_addr returned by rknpu_mem_create_ioctl.
- * Placing mem first makes (struct rknpu_mem_object *)obj_addr == &buf->mem.
+ * opi5: userspace names it by mem.handle, which rknpu_mem_get() looks up
+ * among the session's buffers; container_of() gives the rknpu_mem_buf.
  *
  * use_iommu_map selects the allocation path for large buffers:
  *   true  — iommu_map() path (large allocations, Bug 55 rev 6).
@@ -424,7 +420,6 @@ static int rknpu_mem_import(struct rknpu_device *rknpu_dev,
 	buf->mem.sgt        = sgt;
 	buf->mem.owner      = 0;
 
-	args->obj_addr = (__u64)(uintptr_t)&buf->mem;
 	args->dma_addr = buf->mem.dma_addr;
 	args->size     = buf->mem.size;
 	/* keep args->handle as passed in: librknnrt owns that fd */
@@ -438,13 +433,16 @@ static int rknpu_mem_import(struct rknpu_device *rknpu_dev,
 	 */
 	kref_init(&buf->ref);
 	spin_lock(&rknpu_dev->lock);
+	/* opi5: a handle, not &buf->mem, so no kernel address reaches userspace. */
+	buf->mem.handle = ++session->last_handle;
 	list_add_tail(&buf->mem.head, &session->list);
 	spin_unlock(&rknpu_dev->lock);
+	args->obj_addr = buf->mem.handle;
 
 	LOG_DEV_INFO(rknpu_dev->dev,
-		     "mem_import: fd=%u size=%zu dma_addr=%pad nents=%u obj=%px kv=%px\n",
+		     "mem_import: fd=%u size=%zu dma_addr=%pad nents=%u obj=%llu\n",
 		     args->handle, buf->mem.size, &buf->mem.dma_addr,
-		     sgt->nents, &buf->mem, buf->mem.kv_addr);
+		     sgt->nents, buf->mem.handle);
 	return 0;
 
 err_unmap:
@@ -491,7 +489,7 @@ struct rknpu_mem_object *rknpu_mem_get(struct rknpu_device *rknpu_dev,
 
 	spin_lock(&rknpu_dev->lock);
 	list_for_each_entry(entry, &session->list, head) {
-		if ((__u64)(uintptr_t)entry == obj_addr) {
+		if (entry->handle == obj_addr) {
 			kref_get(&container_of(entry, struct rknpu_mem_buf, mem)->ref);
 			found = entry;
 			break;
@@ -874,7 +872,7 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 	 */
 	spin_lock(&rknpu_dev->lock);
 	list_for_each_entry(entry, &session->list, head) {
-		if ((uintptr_t)entry == (uintptr_t)args.obj_addr) {
+		if (entry->handle == args.obj_addr) {
 			list_del(&entry->head);
 			found = entry;
 			break;
@@ -908,11 +906,6 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 		return -EINVAL;
 	}
 
-	/*
-	 * obj_addr is &buf->mem (filled by rknpu_mem_create_ioctl).
-	 * mem is the first member of rknpu_mem_buf so the two pointers
-	 * are identical — no container_of offset arithmetic needed.
-	 */
 	buf = container_of(obj, struct rknpu_mem_buf, mem);
 
 	if (buf->mem.dmabuf) {

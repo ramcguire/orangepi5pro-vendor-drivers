@@ -26,6 +26,9 @@
 #include <linux/delay.h>
 #include <linux/wait.h>
 #include <linux/sched.h>
+#include <linux/sched/prio.h>
+#include <linux/sched/signal.h>
+#include <linux/capability.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/pm_domain.h>
@@ -418,10 +421,42 @@ int rknpu_power_put_delay(struct rknpu_device *rknpu_dev)
 	return 0;
 }
 
+/* opi5: nice(2)'s permission check, as can_nice() isn't exported. */
+static int rknpu_set_proc_nice(int nice)
+{
+	nice = clamp_val(nice, MIN_NICE, MAX_NICE);
+	if (nice < task_nice(current) &&
+	    nice_to_rlimit(nice) > rlimit(RLIMIT_NICE) &&
+	    !capable(CAP_SYS_NICE))
+		return -EPERM;
+	set_user_nice(current, nice);
+	return 0;
+}
+
 static int rknpu_action(struct rknpu_device *rknpu_dev,
 			struct rknpu_action *args)
 {
 	int ret = -EINVAL;
+
+	/*
+	 * opi5: these act on the NPU under every client's jobs; the driver
+	 * resets on a timeout itself.  Without CAP_SYS_ADMIN they succeed and
+	 * do nothing, in case librknnrt calls them.
+	 */
+	switch (args->flags) {
+	case RKNPU_ACT_RESET:
+	case RKNPU_SET_BW_PRIORITY:
+	case RKNPU_SET_BW_EXPECT:
+	case RKNPU_SET_BW_TW:
+	case RKNPU_ACT_CLR_TOTAL_RW_AMOUNT:
+		if (!capable(CAP_SYS_ADMIN)) {
+			dev_warn_once(rknpu_dev->dev,
+				      "action %#x needs CAP_SYS_ADMIN; ignored\n",
+				      args->flags);
+			return 0;
+		}
+		break;
+	}
 
 	switch (args->flags) {
 	case RKNPU_GET_HW_VERSION:
@@ -490,8 +525,7 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
 		ret = 0;
 		break;
 	case RKNPU_SET_PROC_NICE:
-		set_user_nice(current, *(int32_t *)&args->value);
-		ret = 0;
+		ret = rknpu_set_proc_nice(*(int32_t *)&args->value);
 		break;
 	case RKNPU_GET_TOTAL_SRAM_SIZE:
 		if (rknpu_dev->sram_mm)

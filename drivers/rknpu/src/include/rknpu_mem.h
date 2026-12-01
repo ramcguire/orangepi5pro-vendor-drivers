@@ -36,6 +36,8 @@ struct rknpu_mem_object {
 	struct dma_buf_attachment *attachment;
 	struct list_head head;
 	unsigned int owner;
+	/* opi5: the obj_addr userspace sees, a number within its session. */
+	__u64 handle;
 };
 
 struct rknpu_device;
@@ -48,7 +50,7 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 			 unsigned long data);
 /*
- * Look up obj_addr among the session's buffers and take a reference, or
+ * Look up a handle among the session's buffers and take a reference, or
  * NULL if it is not one of them.  Drop it with rknpu_mem_put().
  */
 struct rknpu_mem_object *rknpu_mem_get(struct rknpu_device *rknpu_dev,
