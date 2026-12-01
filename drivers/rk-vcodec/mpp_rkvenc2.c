@@ -1210,6 +1210,12 @@ static void *rkvenc_alloc_task(struct mpp_session *session,
 
 			if (!reg)
 				continue;
+			/* opi5: task->fmt comes from a user register */
+			if (fmt >= mpp->var->trans_num || !mpp->var->trans_info[fmt].table) {
+				mpp_err("no translation table for format %u\n", fmt);
+				ret = -EINVAL;
+				goto fail;
+			}
 
 			if (fmt == RKVENC_FMT_JPEGE && class == RKVENC_CLASS_PIC && fd_bs == -1) {
 				int bs_index;
@@ -1220,7 +1226,9 @@ static void *rkvenc_alloc_task(struct mpp_session *session,
 									    bs_index + ss);
 			}
 
-			ret = mpp_translate_reg_address(session, mpp_task, fmt, reg, NULL);
+			ret = mpp_translate_reg_address(session, mpp_task, fmt, reg,
+							task->reg[class].size / sizeof(u32),
+							NULL);
 			if (ret)
 				goto fail;
 
@@ -2784,6 +2792,7 @@ static const struct mpp_dev_var rkvenc_v2_data = {
 	.device_type = MPP_DEVICE_RKVENC,
 	.hw_info = &rkvenc_v2_hw_info.hw,
 	.trans_info = trans_rkvenc_v2,
+	.trans_num = ARRAY_SIZE(trans_rkvenc_v2),
 	.hw_ops = &rkvenc_hw_ops,
 	.dev_ops = &rkvenc_dev_ops_v2,
 };
@@ -2792,6 +2801,7 @@ static const struct mpp_dev_var rkvenc_540c_data = {
 	.device_type = MPP_DEVICE_RKVENC,
 	.hw_info = &rkvenc_540c_hw_info.hw,
 	.trans_info = trans_rkvenc_540c,
+	.trans_num = ARRAY_SIZE(trans_rkvenc_540c),
 	.hw_ops = &rkvenc_hw_ops,
 	.dev_ops = &vepu540c_dev_ops_v2,
 };
@@ -2800,6 +2810,7 @@ static const struct mpp_dev_var rkvenc_510_data = {
 	.device_type = MPP_DEVICE_RKVENC,
 	.hw_info = &rkvenc_510_hw_info.hw,
 	.trans_info = trans_rkvenc_540c,
+	.trans_num = ARRAY_SIZE(trans_rkvenc_540c),
 	.hw_ops = &rkvenc_hw_ops,
 	.dev_ops = &rkvenc_dev_ops_v2,
 };
@@ -2808,6 +2819,7 @@ static const struct mpp_dev_var rkvenc_511_data = {
 	.device_type = MPP_DEVICE_RKVENC,
 	.hw_info = &rkvenc_511_hw_info.hw,
 	.trans_info = trans_rkvenc_511,
+	.trans_num = ARRAY_SIZE(trans_rkvenc_511),
 	.hw_ops = &rkvenc_hw_ops,
 	.dev_ops = &vepu540c_dev_ops_v2,
 };
@@ -2816,6 +2828,7 @@ static const struct mpp_dev_var rkvenc_ccu_data = {
 	.device_type = MPP_DEVICE_RKVENC,
 	.hw_info = &rkvenc_v2_hw_info.hw,
 	.trans_info = trans_rkvenc_v2,
+	.trans_num = ARRAY_SIZE(trans_rkvenc_v2),
 	.hw_ops = &rkvenc_hw_ops,
 	.dev_ops = &rkvenc_ccu_dev_ops,
 };
@@ -2824,6 +2837,7 @@ static const struct mpp_dev_var rkvenc_rk3576_ccu_data = {
 	.device_type = MPP_DEVICE_RKVENC,
 	.hw_info = &rkvenc_510_hw_info.hw,
 	.trans_info = trans_rkvenc_540c,
+	.trans_num = ARRAY_SIZE(trans_rkvenc_540c),
 	.hw_ops = &rkvenc_hw_ops,
 	.dev_ops = &rkvenc_ccu_dev_ops,
 };

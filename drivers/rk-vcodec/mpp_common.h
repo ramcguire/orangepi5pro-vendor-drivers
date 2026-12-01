@@ -248,6 +248,7 @@ struct mpp_dev_var {
 	/* info for each hardware */
 	struct mpp_hw_info *hw_info;
 	struct mpp_trans_info *trans_info;
+	int trans_num;
 	struct mpp_hw_ops *hw_ops;
 	struct mpp_dev_ops *dev_ops;
 };
@@ -631,7 +632,7 @@ struct mpp_mem_region *
 mpp_task_attach_fd(struct mpp_task *task, int fd);
 int mpp_translate_reg_address(struct mpp_session *session,
 			      struct mpp_task *task, int fmt,
-			      u32 *reg, struct reg_offset_info *off_inf);
+			      u32 *reg, u32 reg_num, struct reg_offset_info *off_inf);
 
 int mpp_check_req(struct mpp_request *req, int base,
 		  int max_size, u32 off_s, u32 off_e);

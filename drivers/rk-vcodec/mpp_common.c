@@ -1867,7 +1867,7 @@ mpp_task_attach_fd(struct mpp_task *task, int fd)
 
 int mpp_translate_reg_address(struct mpp_session *session,
 			      struct mpp_task *task, int fmt,
-			      u32 *reg, struct reg_offset_info *off_inf)
+			      u32 *reg, u32 reg_num, struct reg_offset_info *off_inf)
 {
 	int i;
 	int cnt;
@@ -1882,6 +1882,11 @@ int mpp_translate_reg_address(struct mpp_session *session,
 		struct mpp_dev *mpp = mpp_get_task_used_device(task, session);
 		struct mpp_trans_info *trans_info = mpp->var->trans_info;
 
+		/* opi5: fmt comes from a user register. */
+		if (fmt < 0 || fmt >= mpp->var->trans_num || !trans_info[fmt].table) {
+			mpp_err("no translation table for format %d\n", fmt);
+			return -EINVAL;
+		}
 		cnt = trans_info[fmt].count;
 		tbl = trans_info[fmt].table;
 	}
@@ -1891,6 +1896,12 @@ int mpp_translate_reg_address(struct mpp_session *session,
 		u32 offset;
 		struct mpp_mem_region *mem_region = NULL;
 
+		/* opi5: and the table may come from MPP_CMD_INIT_TRANS_TABLE. */
+		if (tbl[i] >= reg_num) {
+			mpp_err("register %u past the %u in the task\n",
+				tbl[i], reg_num);
+			return -EINVAL;
+		}
 		if (session->msg_flags & MPP_FLAGS_REG_NO_OFFSET) {
 			usr_fd = reg[tbl[i]];
 			offset = 0;

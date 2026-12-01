@@ -397,7 +397,8 @@ int rkvdec2_task_init(struct mpp_dev *mpp, struct mpp_session *session,
 		u32 fmt = RKVDEC_GET_FORMAT(task->reg[reg_fmt]);
 
 		ret = mpp_translate_reg_address(session, mpp_task,
-						fmt, task->reg, &task->off_inf);
+						fmt, task->reg, ARRAY_SIZE(task->reg),
+						&task->off_inf);
 		if (ret)
 			goto fail;
 
@@ -1656,6 +1657,7 @@ static const struct mpp_dev_var rkvdec_v2_data = {
 	.device_type = MPP_DEVICE_RKVDEC,
 	.hw_info = &rkvdec_v2_hw_info,
 	.trans_info = rkvdec_v2_trans,
+	.trans_num = ARRAY_SIZE(rkvdec_v2_trans),
 	.hw_ops = &rkvdec_v2_hw_ops,
 	.dev_ops = &rkvdec_v2_dev_ops,
 };
@@ -1664,6 +1666,7 @@ static const struct mpp_dev_var rkvdec_rk3568_data = {
 	.device_type = MPP_DEVICE_RKVDEC,
 	.hw_info = &rkvdec_rk356x_hw_info,
 	.trans_info = rkvdec_v2_trans,
+	.trans_num = ARRAY_SIZE(rkvdec_v2_trans),
 	.hw_ops = &rkvdec_rk3568_hw_ops,
 	.dev_ops = &rkvdec_rk3568_dev_ops,
 };
@@ -1672,6 +1675,7 @@ static const struct mpp_dev_var rkvdec_rk3528_data = {
 	.device_type = MPP_DEVICE_RKVDEC,
 	.hw_info = &rkvdec_vdpu382_hw_info,
 	.trans_info = rkvdec_v2_trans,
+	.trans_num = ARRAY_SIZE(rkvdec_v2_trans),
 	.hw_ops = &rkvdec_vdpu382_hw_ops,
 	.dev_ops = &rkvdec_v2_dev_ops,
 };
@@ -1680,6 +1684,7 @@ static const struct mpp_dev_var rkvdec_rk3562_data = {
 	.device_type = MPP_DEVICE_RKVDEC,
 	.hw_info = &rkvdec_vdpu382_hw_info,
 	.trans_info = rkvdec_v2_trans,
+	.trans_num = ARRAY_SIZE(rkvdec_v2_trans),
 	.hw_ops = &rkvdec_rk3562_hw_ops,
 	.dev_ops = &rkvdec_v2_dev_ops,
 };
@@ -1688,6 +1693,7 @@ static const struct mpp_dev_var rkvdec_rk3588_data = {
 	.device_type = MPP_DEVICE_RKVDEC,
 	.hw_info = &rkvdec_v2_hw_info,
 	.trans_info = rkvdec_v2_trans,
+	.trans_num = ARRAY_SIZE(rkvdec_v2_trans),
 	.hw_ops = &rkvdec_rk3588_hw_ops,
 	.dev_ops = &rkvdec_v2_dev_ops,
 };
@@ -1696,6 +1702,7 @@ static const struct mpp_dev_var rkvdec_rk3576_data = {
 	.device_type = MPP_DEVICE_RKVDEC,
 	.hw_info = &rkvdec_vdpu383_hw_info,
 	.trans_info = rkvdec_vdpu383_trans,
+	.trans_num = ARRAY_SIZE(rkvdec_vdpu383_trans),
 	.hw_ops = &rkvdec_rk3576_hw_ops,
 	.dev_ops = &rkvdec_vdpu383_dev_ops,
 };
@@ -1704,6 +1711,7 @@ static const struct mpp_dev_var rkvdec_rv1126b_data = {
 	.device_type = MPP_DEVICE_RKVDEC,
 	.hw_info = &rkvdec_vdpu384a_hw_info,
 	.trans_info = rkvdec_vdpu384a_trans,
+	.trans_num = ARRAY_SIZE(rkvdec_vdpu384a_trans),
 	.hw_ops = &rkvdec_rv1126b_hw_ops,
 	.dev_ops = &rkvdec_vdpu383_dev_ops,
 };
