@@ -945,6 +945,18 @@ static int rkvenc_extract_task_msg(struct mpp_session *session,
 		req = &msgs->reqs[i];
 		if (!req->size)
 			continue;
+		/*
+		 * opi5: req_over_class() and rkvenc_update_req() compute the last
+		 * register in u32; a wrapped one gave a ~4 GB size for a class.
+		 */
+		if ((req->cmd == MPP_CMD_SET_REG_WRITE ||
+		     req->cmd == MPP_CMD_SET_REG_READ) &&
+		    (req->size < sizeof(u32) || req->offset > U32_MAX - req->size)) {
+			mpp_err("bad register range, offset %08x size %u\n",
+				req->offset, req->size);
+			ret = -EINVAL;
+			goto fail;
+		}
 
 		switch (req->cmd) {
 		case MPP_CMD_SET_REG_WRITE: {
