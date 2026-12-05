@@ -10,8 +10,8 @@ set -euo pipefail
 
 ARMBIAN_URL=https://github.com/armbian/build
 # renovate: datasource=github-tags depName=armbian/build
-ARMBIAN_TAG=v26.11.0-trunk.140
-ARMBIAN_COMMIT=fccff8066590a64dcbad9d8938abf8280b15d941
+ARMBIAN_TAG=v26.11.0-trunk.151
+ARMBIAN_COMMIT=8a693725d829a2132717c78c57ee3d90c1141cc9
 
 # shellcheck source=tools/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/tools/lib.sh"
