@@ -148,7 +148,6 @@ patch_cmd() {
 	fi
 }
 
-# The queue's commits as patch files, in $2.
 format_patches() {
 	git -C "$1" format-patch -q -N --zero-commit --no-signature --abbrev=12 -o "$2" opi5-base..
 }

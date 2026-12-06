@@ -16,7 +16,7 @@ Refuse register requests under 4 bytes or past 4 GB.
  1 file changed, 12 insertions(+)
 
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c b/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
-index 46ffc90fcbc4..202d7ca05ae7 100644
+index 60ce132f8fe0..3dc80b6da281 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
 +++ b/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
 @@ -945,6 +945,18 @@ static int rkvenc_extract_task_msg(struct mpp_session *session,

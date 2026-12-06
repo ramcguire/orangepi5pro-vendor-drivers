@@ -12,9 +12,9 @@ MEM_DESTROY looks the object up on the list instead of dereferencing the
 pointer from userspace.
 ---
  drivers/rknpu/src/include/rknpu_mem.h |  1 +
- drivers/rknpu/src/rknpu_drv.c         | 17 ++--------
- drivers/rknpu/src/rknpu_mem.c         | 46 +++++++++++++++++++++------
- 3 files changed, 40 insertions(+), 24 deletions(-)
+ drivers/rknpu/src/rknpu_drv.c         | 17 ++---------
+ drivers/rknpu/src/rknpu_mem.c         | 44 +++++++++++++++++++++------
+ 3 files changed, 38 insertions(+), 24 deletions(-)
 
 diff --git a/drivers/rknpu/src/include/rknpu_mem.h b/drivers/rknpu/src/include/rknpu_mem.h
 index d2f4757c05f9..f154957c103b 100644
@@ -57,7 +57,7 @@ index 8f4708e0b152..0957badd87e6 100644
  
  	kfree(session);
 diff --git a/drivers/rknpu/src/rknpu_mem.c b/drivers/rknpu/src/rknpu_mem.c
-index d1629ea02e3a..677aa82bd858 100644
+index d1629ea02e3a..060da7f6fd46 100644
 --- a/drivers/rknpu/src/rknpu_mem.c
 +++ b/drivers/rknpu/src/rknpu_mem.c
 @@ -337,6 +337,7 @@ struct rknpu_mem_buf {
@@ -117,7 +117,7 @@ index d1629ea02e3a..677aa82bd858 100644
  
  	if (copy_from_user(&args, (void __user *)data, sizeof(args)))
  		return -EFAULT;
-@@ -800,16 +818,26 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
+@@ -800,16 +818,24 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
  	if (!args.obj_addr)
  		return 0;
  
@@ -128,11 +128,9 @@ index d1629ea02e3a..677aa82bd858 100644
 -	 * Driver-allocated buffers (mem.dmabuf == NULL) are freed when
 -	 * librknnrt closes the anon fd (rknpu_mem_obj_release) — do NOT
 -	 * free them here or we double-free.
-+	 * Driver-allocated buffers are freed when librknnrt closes the anon
-+	 * fd (rknpu_mem_obj_release) — do NOT free them here or we
-+	 * double-free.  Imports are on this session's list; anything else
-+	 * (a driver-allocated buffer, a stale or foreign obj_addr) is left
-+	 * alone, so the pointer from userspace is never dereferenced.
++	 * Only imports on this session's list are freed here; anything else is
++	 * left alone. A driver-allocated buffer goes with its anon fd
++	 * (rknpu_mem_obj_release).
  	 */
 -	if (buf->mem.dmabuf)
 -		rknpu_mem_import_release(buf);

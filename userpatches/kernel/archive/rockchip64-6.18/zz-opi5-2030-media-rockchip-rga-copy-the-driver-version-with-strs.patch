@@ -11,7 +11,7 @@ goes to userspace.
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/drivers/media/platform/rockchip/rga/rga3/rga_drv.c b/drivers/media/platform/rockchip/rga/rga3/rga_drv.c
-index cfcf8ecb0e84..5bc4cda16148 100644
+index 26cc3010b98a..ca268a77c146 100644
 --- a/drivers/media/platform/rockchip/rga/rga3/rga_drv.c
 +++ b/drivers/media/platform/rockchip/rga/rga3/rga_drv.c
 @@ -1047,7 +1047,7 @@ static long rga_ioctl(struct file *file, uint32_t cmd, unsigned long arg)

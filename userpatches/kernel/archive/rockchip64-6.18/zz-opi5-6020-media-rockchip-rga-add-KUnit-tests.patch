@@ -21,11 +21,11 @@ compiles the same code.
  .../media/platform/rockchip/rga/rga3/Kconfig  | 10 ++
  .../media/platform/rockchip/rga/rga3/Makefile |  1 +
  .../rockchip/rga/rga3/include/rga_job.h       | 28 +++++-
- .../rockchip/rga/rga3/include/rga_mm.h        | 21 +++++
+ .../rockchip/rga/rga3/include/rga_mm.h        | 12 +++
  .../platform/rockchip/rga/rga3/rga_job.c      | 26 ------
  .../platform/rockchip/rga/rga3/rga_kunit.c    | 91 +++++++++++++++++++
- .../media/platform/rockchip/rga/rga3/rga_mm.c | 18 +---
- 7 files changed, 152 insertions(+), 43 deletions(-)
+ .../media/platform/rockchip/rga/rga3/rga_mm.c |  9 +-
+ 7 files changed, 143 insertions(+), 34 deletions(-)
  create mode 100644 drivers/media/platform/rockchip/rga/rga3/rga_kunit.c
 
 diff --git a/drivers/media/platform/rockchip/rga/rga3/Kconfig b/drivers/media/platform/rockchip/rga/rga3/Kconfig
@@ -103,26 +103,17 @@ index 67d16649aaf4..0dac131f3653 100644
  				       uint32_t id);
  
 diff --git a/drivers/media/platform/rockchip/rga/rga3/include/rga_mm.h b/drivers/media/platform/rockchip/rga/rga3/include/rga_mm.h
-index bddb05c9454b..c4f828c6e58e 100644
+index bddb05c9454b..371229597a6b 100644
 --- a/drivers/media/platform/rockchip/rga/rga3/include/rga_mm.h
 +++ b/drivers/media/platform/rockchip/rga/rga3/include/rga_mm.h
-@@ -64,4 +64,25 @@ int rga_mm_session_release_buffer(struct rga_session *session);
+@@ -64,4 +64,16 @@ int rga_mm_session_release_buffer(struct rga_session *session);
  int rga_mm_init(struct rga_mm **session);
  int rga_mm_remove(struct rga_mm **session);
  
 +/*
-+ * RGA3/RGA2 IOMMU-type cores program exactly one base address
-+ * per plane; they have no per-job scatter-gather descriptor.
-+ * rga_dma_map_sgt() can still return more than one DMA segment
-+ * for a user virtual-address buffer whose physical pages this
-+ * IOMMU backend did not coalesce into a single IOVA run (seen
-+ * even with an unbounded dma_max_seg_size for buffers with
-+ * enough physical scatter). Treating buffer->dma_addr as the
-+ * base of the whole buffer would then be wrong for any byte
-+ * past the first segment, and the core's internal MMU/TLB
-+ * faults on the resulting bad address mid-job, forcing a
-+ * hardware reset. Reject in software instead of letting that
-+ * reach hardware.
++ * IOMMU-type cores take one base address per plane, but a buffer can
++ * still map as several IOVA runs, even with an unbounded segment size:
++ * refuse it, or the core faults past the first.
 + *
 + * Inline, so rga_kunit tests it without rga3.ko, which needs RGA cores to load.
 + */
@@ -133,7 +124,7 @@ index bddb05c9454b..c4f828c6e58e 100644
 +
  #endif
 diff --git a/drivers/media/platform/rockchip/rga/rga3/rga_job.c b/drivers/media/platform/rockchip/rga/rga3/rga_job.c
-index 2d5b5c44968c..9f36e58f0b9b 100644
+index 55c6b87f18a0..99d6a07c5671 100644
 --- a/drivers/media/platform/rockchip/rga/rga3/rga_job.c
 +++ b/drivers/media/platform/rockchip/rga/rga3/rga_job.c
 @@ -606,32 +606,6 @@ static int rga_request_add_acquire_fence_callback(int acquire_fence_fd,
@@ -267,26 +258,17 @@ index 000000000000..690a7f0501cf
 +MODULE_DESCRIPTION("KUnit tests for the Rockchip multi-RGA driver");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/media/platform/rockchip/rga/rga3/rga_mm.c b/drivers/media/platform/rockchip/rga/rga3/rga_mm.c
-index 7a4fadd99a05..1f6650a6b420 100644
+index 78e57188d13e..a955bad8b570 100644
 --- a/drivers/media/platform/rockchip/rga/rga3/rga_mm.c
 +++ b/drivers/media/platform/rockchip/rga/rga3/rga_mm.c
-@@ -625,25 +625,11 @@ static int rga_mm_map_virt_addr(struct rga_external_buffer *external_buffer,
+@@ -625,16 +625,11 @@ static int rga_mm_map_virt_addr(struct rga_external_buffer *external_buffer,
  	}
  
  	if (scheduler->data->mmu == RGA_IOMMU) {
 -		/*
--		 * RGA3/RGA2 IOMMU-type cores program exactly one base address
--		 * per plane; they have no per-job scatter-gather descriptor.
--		 * rga_dma_map_sgt() can still return more than one DMA segment
--		 * for a user virtual-address buffer whose physical pages this
--		 * IOMMU backend did not coalesce into a single IOVA run (seen
--		 * even with an unbounded dma_max_seg_size for buffers with
--		 * enough physical scatter). Treating buffer->dma_addr as the
--		 * base of the whole buffer would then be wrong for any byte
--		 * past the first segment, and the core's internal MMU/TLB
--		 * faults on the resulting bad address mid-job, forcing a
--		 * hardware reset. Reject in software instead of letting that
--		 * reach hardware.
+-		 * IOMMU-type cores take one base address per plane, but a buffer can
+-		 * still map as several IOVA runs, even with an unbounded segment size:
+-		 * refuse it, or the core faults past the first.
 -		 */
 -		if (sgt->nents > 1) {
 +		ret = rga_mm_check_sgt_single_base(sgt);

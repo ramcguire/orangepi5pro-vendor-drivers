@@ -11,14 +11,12 @@ out=${OUT_DIR:-$here/out}
 armbian_url=$(sed -n 's/^ARMBIAN_URL=//p' "$here/build.sh")
 armbian_tag=$(sed -n 's/^ARMBIAN_TAG=//p' "$here/build.sh")
 armbian_commit=$(sed -n 's/^ARMBIAN_COMMIT=//p' "$here/build.sh")
-# Armbian's board and branch (orangepi5pro, current), and the kernel: 6.18.65, and 6.18.
 armbian_board=$(sed -n 's/^declare -g BOARD=//p' "$conf")
 branch=$(sed -n 's/^declare -g BRANCH=//p' "$conf")
 kernel=$(sed -n 's/^declare -g KERNELBRANCH=tag:v//p' "$conf")
 kernel_minor=
 if [[ $kernel =~ ^[0-9]+\.[0-9]+ ]]; then kernel_minor=${BASH_REMATCH[0]}; fi
 family=rockchip64
-# Our kernel patches, and dt/'s whole files, for this kernel.
 patchdir=$here/userpatches/kernel/archive/$family-$kernel_minor
 board_dt=rk3588s-orangepi-5-pro
 # The DKMS packages; each one's module is its name with _.
@@ -59,7 +57,6 @@ armbian_checkout() {
 	echo "armbian/build $armbian_tag ($armbian_commit) in $armbian"
 }
 
-# Our userpatches/ into the Armbian checkout.
 armbian_userpatches() {
 	rm -rf "$armbian/userpatches"
 	cp -R "$here/userpatches" "$armbian/userpatches"

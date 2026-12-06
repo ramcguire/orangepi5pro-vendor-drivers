@@ -13,10 +13,10 @@ Writes changed clocks and scheduling state behind the driver.
  5 files changed, 14 insertions(+), 28 deletions(-)
 
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_common.c b/drivers/media/platform/rockchip/mpp/mpp_common.c
-index e2c0da6e5de1..f04c61a2a63a 100644
+index 494f0141ac07..b3f80d931490 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_common.c
 +++ b/drivers/media/platform/rockchip/mpp/mpp_common.c
-@@ -2725,24 +2725,10 @@ static int fops_open_u32(struct inode *inode, struct file *file)
+@@ -2721,24 +2721,10 @@ static int fops_open_u32(struct inode *inode, struct file *file)
  	return single_open(file, fops_show_u32, pde_data(inode));
  }
  
@@ -41,7 +41,7 @@ index e2c0da6e5de1..f04c61a2a63a 100644
  };
  
  struct proc_dir_entry *
-@@ -2754,7 +2740,7 @@ mpp_procfs_create_u32(const char *name, umode_t mode,
+@@ -2750,7 +2736,7 @@ mpp_procfs_create_u32(const char *name, umode_t mode,
  
  void mpp_procfs_create_common(struct proc_dir_entry *parent, struct mpp_dev *mpp)
  {
@@ -52,7 +52,7 @@ index e2c0da6e5de1..f04c61a2a63a 100644
  }
  #endif
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c b/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c
-index 986b13c2f0a6..c4fba02fed3d 100644
+index d8cb74ea9380..b7bb4801cffd 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c
 +++ b/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c
 @@ -952,19 +952,19 @@ static int rkvdec2_procfs_init(struct mpp_dev *mpp)
@@ -82,7 +82,7 @@ index 986b13c2f0a6..c4fba02fed3d 100644
  
  	return 0;
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_rkvdec2_link.c b/drivers/media/platform/rockchip/mpp/mpp_rkvdec2_link.c
-index 9175cae77fe4..92172ea0326c 100644
+index fbd9dce662db..a036fcb0c254 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_rkvdec2_link.c
 +++ b/drivers/media/platform/rockchip/mpp/mpp_rkvdec2_link.c
 @@ -789,7 +789,7 @@ int rkvdec2_link_procfs_init(struct mpp_dev *mpp)
@@ -95,7 +95,7 @@ index 9175cae77fe4..92172ea0326c 100644
  
  	return 0;
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c b/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
-index b6395eaa44b6..4e8742aa656b 100644
+index 52b8fc3d428c..d3b44c4463af 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
 +++ b/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
 @@ -2113,11 +2113,11 @@ static int rkvenc_procfs_init(struct mpp_dev *mpp)

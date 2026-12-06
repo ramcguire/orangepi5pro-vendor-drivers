@@ -19,10 +19,10 @@ format without a table and a register past the task's.
  4 files changed, 38 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_common.c b/drivers/media/platform/rockchip/mpp/mpp_common.c
-index f04c61a2a63a..88c347de1008 100644
+index b3f80d931490..1b5499d8da59 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_common.c
 +++ b/drivers/media/platform/rockchip/mpp/mpp_common.c
-@@ -1868,7 +1868,7 @@ mpp_task_attach_fd(struct mpp_task *task, int fd)
+@@ -1867,7 +1867,7 @@ mpp_task_attach_fd(struct mpp_task *task, int fd)
  
  int mpp_translate_reg_address(struct mpp_session *session,
  			      struct mpp_task *task, int fmt,
@@ -31,7 +31,7 @@ index f04c61a2a63a..88c347de1008 100644
  {
  	int i;
  	int cnt;
-@@ -1883,6 +1883,11 @@ int mpp_translate_reg_address(struct mpp_session *session,
+@@ -1882,6 +1882,11 @@ int mpp_translate_reg_address(struct mpp_session *session,
  		struct mpp_dev *mpp = mpp_get_task_used_device(task, session);
  		struct mpp_trans_info *trans_info = mpp->var->trans_info;
  
@@ -43,7 +43,7 @@ index f04c61a2a63a..88c347de1008 100644
  		cnt = trans_info[fmt].count;
  		tbl = trans_info[fmt].table;
  	}
-@@ -1892,6 +1897,12 @@ int mpp_translate_reg_address(struct mpp_session *session,
+@@ -1891,6 +1896,12 @@ int mpp_translate_reg_address(struct mpp_session *session,
  		u32 offset;
  		struct mpp_mem_region *mem_region = NULL;
  
@@ -78,7 +78,7 @@ index 1be32bf6e6e5..4d3b257b6a2a 100644
  int mpp_check_req(struct mpp_request *req, int base,
  		  int max_size, u32 off_s, u32 off_e);
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c b/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c
-index c4fba02fed3d..37c709ca2bac 100644
+index b7bb4801cffd..65783990d57f 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c
 +++ b/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c
 @@ -397,7 +397,8 @@ int rkvdec2_task_init(struct mpp_dev *mpp, struct mpp_session *session,
@@ -148,7 +148,7 @@ index c4fba02fed3d..37c709ca2bac 100644
  	.dev_ops = &rkvdec_vdpu383_dev_ops,
  };
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c b/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
-index 4e8742aa656b..46ffc90fcbc4 100644
+index d3b44c4463af..60ce132f8fe0 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
 +++ b/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
 @@ -1210,6 +1210,12 @@ static void *rkvenc_alloc_task(struct mpp_session *session,
