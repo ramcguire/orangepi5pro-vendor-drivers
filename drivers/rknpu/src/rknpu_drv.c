@@ -467,7 +467,7 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
 		break;
 	case RKNPU_GET_FREQ:
 #ifndef FPGA_PLATFORM
-		args->value = clk_get_rate(rknpu_dev->clks[0].clk);
+		args->value = clk_get_rate(rknpu_dev->clk_npu);
 #endif
 		ret = 0;
 		break;
@@ -1386,6 +1386,8 @@ static int rknpu_get_invalid_core_mask(struct device *dev)
 	return (int)invalid_core_mask;
 }
 
+static const char *const rknpu_clk_npu_names[] = { "npu", "clk_npu" };
+
 static int rknpu_probe(struct platform_device *pdev)
 {
 	struct resource *res = NULL;
@@ -1465,6 +1467,21 @@ static int rknpu_probe(struct platform_device *pdev)
 		ret = -ENODEV;
 		goto err_release_iommu;
 #endif
+	}
+
+	/* opi5: "npu" on mainline's nodes, "clk_npu" in vendor DTs. */
+	for (i = 0; i < ARRAY_SIZE(rknpu_clk_npu_names); i++) {
+		rknpu_dev->clk_npu = devm_clk_get(dev, rknpu_clk_npu_names[i]);
+		/* Only a missing name falls back, not a deferral. */
+		if (PTR_ERR_OR_ZERO(rknpu_dev->clk_npu) != -ENOENT) {
+			rknpu_dev->clk_npu_name = rknpu_clk_npu_names[i];
+			break;
+		}
+	}
+	if (IS_ERR(rknpu_dev->clk_npu)) {
+		ret = dev_err_probe(dev, PTR_ERR(rknpu_dev->clk_npu),
+				    "failed to get the npu clock\n");
+		goto err_release_iommu;
 	}
 
 #ifndef FPGA_PLATFORM

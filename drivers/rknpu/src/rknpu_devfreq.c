@@ -141,7 +141,7 @@ void rknpu_devfreq_apply_pending(struct rknpu_device *rknpu_dev)
 			     "failed to set deferred rknpu freq %lu: %d\n",
 			     rknpu_dev->current_freq, ret);
 		rknpu_dev->current_freq =
-			clk_get_rate(rknpu_dev->clks[0].clk);
+			clk_get_rate(rknpu_dev->clk_npu);
 	}
 }
 EXPORT_SYMBOL(rknpu_devfreq_apply_pending);
@@ -159,10 +159,9 @@ int rknpu_devfreq_park(struct rknpu_device *rknpu_dev)
 {
 	int ret;
 
-	if (!rknpu_dev->rate_applied || rknpu_dev->parked ||
-	    !rknpu_dev->num_clks)
+	if (!rknpu_dev->rate_applied || rknpu_dev->parked)
 		return 0;
-	ret = clk_set_rate(rknpu_dev->clks[0].clk, RKNPU_PARK_FREQ);
+	ret = clk_set_rate(rknpu_dev->clk_npu, RKNPU_PARK_FREQ);
 	if (ret) {
 		LOG_DEV_ERROR(rknpu_dev->dev,
 			      "failed to park rknpu clock at %lu: %d\n",
@@ -185,7 +184,7 @@ void rknpu_devfreq_unpark(struct rknpu_device *rknpu_dev)
 	if (!rknpu_dev->parked)
 		return;
 	rknpu_dev->parked = false;
-	ret = clk_set_rate(rknpu_dev->clks[0].clk, rknpu_dev->applied_freq);
+	ret = clk_set_rate(rknpu_dev->clk_npu, rknpu_dev->applied_freq);
 	if (ret) {
 		/* Still at the parked rate, on the CRU path. */
 		rknpu_dev->rate_applied = false;
@@ -282,36 +281,26 @@ int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
 	struct devfreq_dev_profile *dp = &npu_devfreq_profile;
 	struct dev_pm_opp *opp;
 	struct regulator *reg;
-	struct clk *clk;
 	int ret;
 	static const char * const reg_names_rknpu[] = { "rknpu", NULL };
 	static const char * const reg_names_npu[] = { "npu", NULL };
-	static const char * const clk_names_npu[] = { "clk_npu", NULL };
-	static const char * const clk_names_scmi[] = { "scmi_clk", NULL };
+	const char *clk_names[] = { rknpu_dev->clk_npu_name, NULL };
 	struct dev_pm_opp_config config = {
 		.regulator_names = reg_names_rknpu,
-		.clk_names = clk_names_npu,
+		.clk_names = clk_names,
 	};
 
 	/*
 	 * Tell the OPP framework which regulator and clock to manage.
 	 * Vendor DTs name the supply "rknpu-supply", mainline-style DTs
 	 * name it "npu-supply" — probe for whichever this DT uses.
-	 * Likewise the SCMI compute clock (the one whose rate actually
-	 * controls the NPU frequency through the SCMI firmware) is
-	 * "clk_npu" in vendor DTs, "scmi_clk" in some overlays.
+	 * The clock is the one probe found.
 	 */
 	reg = regulator_get_optional(dev, "rknpu");
 	if (reg == ERR_PTR(-ENODEV))
 		config.regulator_names = reg_names_npu;
 	else if (!IS_ERR(reg))
 		regulator_put(reg);
-
-	clk = clk_get(dev, "clk_npu");
-	if (IS_ERR(clk))
-		config.clk_names = clk_names_scmi;
-	else
-		clk_put(clk);
 
 	ret = devm_pm_opp_set_config(dev, &config);
 	if (ret) {
@@ -346,7 +335,7 @@ int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
 		}
 	}
 
-	rknpu_dev->current_freq = clk_get_rate(rknpu_dev->clks[0].clk);
+	rknpu_dev->current_freq = clk_get_rate(rknpu_dev->clk_npu);
 
 	opp = devfreq_recommended_opp(dev, &rknpu_dev->current_freq, 0);
 	if (IS_ERR(opp)) {
@@ -375,7 +364,7 @@ int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
 		goto err_remove_governor;
 	}
 
-	rknpu_dev->current_freq = clk_get_rate(rknpu_dev->clks[0].clk);
+	rknpu_dev->current_freq = clk_get_rate(rknpu_dev->clk_npu);
 	rknpu_dev->ondemand_freq = rknpu_dev->current_freq;
 	if (rknpu_dev->vdd)
 		rknpu_dev->current_volt = regulator_get_voltage(rknpu_dev->vdd);

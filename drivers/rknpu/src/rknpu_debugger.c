@@ -108,7 +108,7 @@ static int rknpu_freq_show(struct seq_file *m, void *data)
 
 	rknpu_power_get(rknpu_dev);
 
-	current_freq = clk_get_rate(rknpu_dev->clks[0].clk);
+	current_freq = clk_get_rate(rknpu_dev->clk_npu);
 
 	rknpu_power_put(rknpu_dev);
 

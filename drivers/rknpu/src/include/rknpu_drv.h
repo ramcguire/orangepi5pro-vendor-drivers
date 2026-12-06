@@ -138,6 +138,9 @@ struct rknpu_device {
 	int num_srsts;
 	struct clk_bulk_data *clks;
 	int num_clks;
+	/* opi5: the SCMI clock that sets the NPU rate */
+	struct clk *clk_npu;
+	const char *clk_npu_name;
 	struct regulator *vdd;
 	struct regulator *mem;
 	struct monitor_dev_info *mdev_info;
