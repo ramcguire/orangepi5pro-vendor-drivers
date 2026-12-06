@@ -21,7 +21,7 @@ sudo make install
 reboot
 ```
 
-Or `apt install` a release's `orangepi5pro-vendor-drivers_*.deb`. DKMS rebuilds the three modules with each kernel update. The package adds overlays (`user_overlays` in `armbianEnv.txt`) that replace mainline's decoder and NPU nodes, a `modprobe.d` blacklist for their drivers (`rockchip_vdec`, `rocket`), and the udev rule. `sudo make uninstall` or `apt remove` undoes it. A failed rebuild doesn't stop a kernel update, which then boots without the drivers; CI's scheduled check opens an issue first, so hold the kernel then.
+Or `apt install` a release's `orangepi5pro-vendor-drivers_*.deb`. DKMS rebuilds the three modules with each kernel update. The package adds overlays (`user_overlays` in `armbianEnv.txt`) that replace mainline's decoder and NPU nodes, a `modprobe.d` blacklist for their drivers (`rockchip_vdec`, `rocket`), and the udev rule. `sudo make uninstall` or `apt remove` undoes it. Each module carries its build as `opi5_version` (`modinfo`, `/sys/module/<module>/parameters/`). A failed rebuild doesn't stop a kernel update, which then boots without the drivers; CI's scheduled check opens an issue first, so hold the kernel then.
 
 **Kernel packages.** Each [release](../../releases) has the `linux-image`, `linux-dtb` and `linux-headers` packages, with the drivers built in. On an Armbian `current` install:
 
