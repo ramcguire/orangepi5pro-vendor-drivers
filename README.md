@@ -104,6 +104,7 @@ The thousands digit is the purpose.
 | `5080` | Release the NPU domains and clocks once the IOMMU has suspended |
 | `5090` | Park the NPU clock at 200 MHz (GPLL) before power-off; the PVT-PLL loses its setup and the next power-on hangs. 5060-5080 need it |
 | `5100` | debugfs read-only: writes bypassed power and rate management |
+| `5110` | Harden shared state (ours) |
 | **6xxx: KUnit tests (ours)** | Modules only; loading one runs it and taints the kernel |
 | `6010` | `mpp_kunit`: the ABI (1010), command filter, request bounds (4010), CCU timeout (3010). With `CONFIG_KUNIT`, the functions under test are exported in `EXPORTED_FOR_KUNIT_TESTING` |
 | `6020` | `rga_kunit`: the request filter, one base address per buffer (2010), as header inlines, since `rga3.ko` won't load without RGA cores |
@@ -134,6 +135,7 @@ With them, Ethernet came up on 14 of 14 boots, against 15 of 32 without. Armbian
 - **`4040`, MPP:** register indices from `MPP_CMD_INIT_TRANS_TABLE` and the decoder format from a user register used unchecked, so the driver wrote IOVAs up to 256 KiB past a task.
 - **`4050`, RKVENC2:** a register range wrapping 32 bits read registers into a 92-byte buffer until the MMIO mapping ended.
 - **`5050`, NPU:** userspace addresses used as kernel pointers, unchecked task indices. Buffers are now the caller's own and reference-counted.
+- **`5110`, NPU:** kernel addresses handed out as buffer handles, a renice to -20 without `CAP_SYS_NICE`, and resets, bandwidth changes and counter clears from any client under the others' jobs. The last are now ignored without `CAP_SYS_ADMIN`, though a job with a zero timeout still makes the driver reset the NPU.
 
 **Not fixed:**
 - Userspace programs the codec registers, so a client can make the hardware DMA anywhere in the shared IOMMU domain. This is a hardware design limit.

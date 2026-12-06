@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: opi5 <noreply@example.invalid>
+Date: Tue, 1 Dec 2026 00:00:00 +0000
+Subject: [PATCH] rknpu: give clients handles, not addresses, and gate shared
+ actions
+
+MEM_CREATE returned &buf->mem as obj_addr, so every client learned
+kernel heap addresses. 5050 already looked them up among the caller's
+own buffers; they are now numbers counted per session, and the import
+log no longer prints raw pointers.
+
+SET_PROC_NICE called set_user_nice() unchecked, so any client could
+renice itself to -20. It now applies nice(2)'s check: lowering nice
+needs RLIMIT_NICE or CAP_SYS_NICE. The LSM hook isn't exported.
+
+ACT_RESET, SET_BW_* and CLR_TOTAL_RW_AMOUNT act on the NPU under every
+client's jobs; the last rewrites core 0's PC_DATA_ADDR. Without
+CAP_SYS_ADMIN they now succeed and do nothing, in case librknnrt calls
+them. A job with a zero timeout still makes the driver reset the NPU.
+---
+ drivers/rknpu/src/include/rknpu_drv.h |  2 ++
+ drivers/rknpu/src/include/rknpu_mem.h |  4 ++-
+ drivers/rknpu/src/rknpu_drv.c         | 38 +++++++++++++++++++++++++--
+ drivers/rknpu/src/rknpu_mem.c         | 27 +++++++------------
+ 4 files changed, 51 insertions(+), 20 deletions(-)
+
+diff --git a/drivers/rknpu/src/include/rknpu_drv.h b/drivers/rknpu/src/include/rknpu_drv.h
+index 0538d3331827..2770c0bbe0fc 100644
+--- a/drivers/rknpu/src/include/rknpu_drv.h
++++ b/drivers/rknpu/src/include/rknpu_drv.h
+@@ -197,6 +197,8 @@ struct rknpu_device {
+ struct rknpu_session {
+ 	struct rknpu_device *rknpu_dev;
+ 	struct list_head list;
++	/* opi5: the last buffer handle given out, under rknpu_dev->lock. */
++	__u64 last_handle;
+ };
+ 
+ int rknpu_power_get(struct rknpu_device *rknpu_dev);
+diff --git a/drivers/rknpu/src/include/rknpu_mem.h b/drivers/rknpu/src/include/rknpu_mem.h
+index be6f963b0c17..837518f27e92 100644
+--- a/drivers/rknpu/src/include/rknpu_mem.h
++++ b/drivers/rknpu/src/include/rknpu_mem.h
+@@ -36,6 +36,8 @@ struct rknpu_mem_object {
+ 	struct dma_buf_attachment *attachment;
+ 	struct list_head head;
+ 	unsigned int owner;
++	/* opi5: the obj_addr userspace sees, a number within its session. */
++	__u64 handle;
+ };
+ 
+ struct rknpu_device;
+@@ -48,7 +50,7 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
+ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
+ 			 unsigned long data);
+ /*
+- * Look up obj_addr among the session's buffers and take a reference, or
++ * Look up a handle among the session's buffers and take a reference, or
+  * NULL if it is not one of them.  Drop it with rknpu_mem_put().
+  */
+ struct rknpu_mem_object *rknpu_mem_get(struct rknpu_device *rknpu_dev,
+diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
+index 34ca09b1ce82..8fad104119d8 100644
+--- a/drivers/rknpu/src/rknpu_drv.c
++++ b/drivers/rknpu/src/rknpu_drv.c
+@@ -26,6 +26,9 @@
+ #include <linux/delay.h>
+ #include <linux/wait.h>
+ #include <linux/sched.h>
++#include <linux/sched/prio.h>
++#include <linux/sched/signal.h>
++#include <linux/capability.h>
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
+ #include <linux/pm_domain.h>
+@@ -419,11 +422,43 @@ int rknpu_power_put_delay(struct rknpu_device *rknpu_dev)
+ 	return 0;
+ }
+ 
++/* opi5: nice(2)'s permission check, as can_nice() isn't exported. */
++static int rknpu_set_proc_nice(int nice)
++{
++	nice = clamp_val(nice, MIN_NICE, MAX_NICE);
++	if (nice < task_nice(current) &&
++	    nice_to_rlimit(nice) > rlimit(RLIMIT_NICE) &&
++	    !capable(CAP_SYS_NICE))
++		return -EPERM;
++	set_user_nice(current, nice);
++	return 0;
++}
++
+ static int rknpu_action(struct rknpu_device *rknpu_dev,
+ 			struct rknpu_action *args)
+ {
+ 	int ret = -EINVAL;
+ 
++	/*
++	 * opi5: these act on the NPU under every client's jobs; the driver
++	 * resets on a timeout itself.  Without CAP_SYS_ADMIN they succeed and
++	 * do nothing, in case librknnrt calls them.
++	 */
++	switch (args->flags) {
++	case RKNPU_ACT_RESET:
++	case RKNPU_SET_BW_PRIORITY:
++	case RKNPU_SET_BW_EXPECT:
++	case RKNPU_SET_BW_TW:
++	case RKNPU_ACT_CLR_TOTAL_RW_AMOUNT:
++		if (!capable(CAP_SYS_ADMIN)) {
++			dev_warn_once(rknpu_dev->dev,
++				      "action %#x needs CAP_SYS_ADMIN; ignored\n",
++				      args->flags);
++			return 0;
++		}
++		break;
++	}
++
+ 	switch (args->flags) {
+ 	case RKNPU_GET_HW_VERSION:
+ 		ret = rknpu_get_hw_version(rknpu_dev, &args->value);
+@@ -491,8 +526,7 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
+ 		ret = 0;
+ 		break;
+ 	case RKNPU_SET_PROC_NICE:
+-		set_user_nice(current, *(int32_t *)&args->value);
+-		ret = 0;
++		ret = rknpu_set_proc_nice(*(int32_t *)&args->value);
+ 		break;
+ 	case RKNPU_GET_TOTAL_SRAM_SIZE:
+ 		if (rknpu_dev->sram_mm)
+diff --git a/drivers/rknpu/src/rknpu_mem.c b/drivers/rknpu/src/rknpu_mem.c
+index 109f46aac7e7..b9913401dd24 100644
+--- a/drivers/rknpu/src/rknpu_mem.c
++++ b/drivers/rknpu/src/rknpu_mem.c
+@@ -244,9 +244,7 @@
+  * with zeros before the job commit, the NC read still bypasses it.
+  *
+  * struct rknpu_mem_buf wraps rknpu_mem_object with the fields needed for
+- * teardown.  rknpu_mem_object MUST remain the first member so that
+- * (struct rknpu_mem_object *)obj_addr is the same address as
+- * (struct rknpu_mem_buf *)obj_addr.
++ * teardown.
+  */
+ 
+ #include <linux/anon_inodes.h>
+@@ -297,10 +295,8 @@ static atomic64_t rknpu_iova_cursor = ATOMIC64_INIT(RKNPU_IOVA_BASE);
+ /*
+  * rknpu_mem_buf — private per-allocation state.
+  *
+- * mem MUST be the first member: the submit path in rknpu_job.c does
+- *   task_obj = (struct rknpu_mem_object *)(uintptr_t)task_obj_addr
+- * where task_obj_addr == obj_addr returned by rknpu_mem_create_ioctl.
+- * Placing mem first makes (struct rknpu_mem_object *)obj_addr == &buf->mem.
++ * opi5: userspace names it by mem.handle, which rknpu_mem_get() looks up
++ * among the session's buffers; container_of() gives the rknpu_mem_buf.
+  *
+  * use_iommu_map selects the allocation path for large buffers:
+  *   true  — iommu_map() path (large allocations, Bug 55 rev 6).
+@@ -424,7 +420,6 @@ static int rknpu_mem_import(struct rknpu_device *rknpu_dev,
+ 	buf->mem.sgt        = sgt;
+ 	buf->mem.owner      = 0;
+ 
+-	args->obj_addr = (__u64)(uintptr_t)&buf->mem;
+ 	args->dma_addr = buf->mem.dma_addr;
+ 	args->size     = buf->mem.size;
+ 	/* keep args->handle as passed in: librknnrt owns that fd */
+@@ -438,13 +433,16 @@ static int rknpu_mem_import(struct rknpu_device *rknpu_dev,
+ 	 */
+ 	kref_init(&buf->ref);
+ 	spin_lock(&rknpu_dev->lock);
++	/* opi5: a handle, not &buf->mem, so no kernel address reaches userspace. */
++	buf->mem.handle = ++session->last_handle;
+ 	list_add_tail(&buf->mem.head, &session->list);
+ 	spin_unlock(&rknpu_dev->lock);
++	args->obj_addr = buf->mem.handle;
+ 
+ 	LOG_DEV_INFO(rknpu_dev->dev,
+-		     "mem_import: fd=%u size=%zu dma_addr=%pad nents=%u obj=%px kv=%px\n",
++		     "mem_import: fd=%u size=%zu dma_addr=%pad nents=%u obj=%llu\n",
+ 		     args->handle, buf->mem.size, &buf->mem.dma_addr,
+-		     sgt->nents, &buf->mem, buf->mem.kv_addr);
++		     sgt->nents, buf->mem.handle);
+ 	return 0;
+ 
+ err_unmap:
+@@ -491,7 +489,7 @@ struct rknpu_mem_object *rknpu_mem_get(struct rknpu_device *rknpu_dev,
+ 
+ 	spin_lock(&rknpu_dev->lock);
+ 	list_for_each_entry(entry, &session->list, head) {
+-		if ((__u64)(uintptr_t)entry == obj_addr) {
++		if (entry->handle == obj_addr) {
+ 			kref_get(&container_of(entry, struct rknpu_mem_buf, mem)->ref);
+ 			found = entry;
+ 			break;
+@@ -877,7 +875,7 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
+ 	 */
+ 	spin_lock(&rknpu_dev->lock);
+ 	list_for_each_entry(entry, &session->list, head) {
+-		if ((uintptr_t)entry == (uintptr_t)args.obj_addr) {
++		if (entry->handle == args.obj_addr) {
+ 			list_del(&entry->head);
+ 			found = entry;
+ 			break;
+@@ -911,11 +909,6 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
+ 		return -EINVAL;
+ 	}
+ 
+-	/*
+-	 * obj_addr is &buf->mem (filled by rknpu_mem_create_ioctl).
+-	 * mem is the first member of rknpu_mem_buf so the two pointers
+-	 * are identical — no container_of offset arithmetic needed.
+-	 */
+ 	buf = container_of(obj, struct rknpu_mem_buf, mem);
+ 
+ 	if (buf->mem.dmabuf) {
