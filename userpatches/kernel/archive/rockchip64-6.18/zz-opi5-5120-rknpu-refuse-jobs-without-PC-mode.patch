@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: opi5 <noreply@example.invalid>
+Date: Tue, 1 Dec 2026 00:00:00 +0000
+Subject: [PATCH] rknpu: refuse jobs without PC mode
+
+A blocking submit without RKNPU_JOB_PC wasn't waited for. On an idle
+core its commit failed and it was aborted, but behind a busy core it
+stayed queued, returned success and was freed. rknpu_job_next() then
+unlinked and committed the freed job.
+
+Only PC mode jobs can run, and librknnrt submits nothing else, so
+refuse the rest up front.
+---
+ drivers/rknpu/src/rknpu_job.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/drivers/rknpu/src/rknpu_job.c b/drivers/rknpu/src/rknpu_job.c
+index 68b092d062a8..cc9b70f75ede 100644
+--- a/drivers/rknpu/src/rknpu_job.c
++++ b/drivers/rknpu/src/rknpu_job.c
+@@ -862,6 +862,15 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
+ 		goto err_put;
+ 	}
+ 
++	/*
++	 * opi5: commit fails without PC mode, but a job queued behind a busy
++	 * core isn't committed yet, so it was freed while still queued.
++	 */
++	if (!(args->flags & RKNPU_JOB_PC)) {
++		LOG_ERROR("only PC mode jobs are supported\n");
++		goto err_put;
++	}
++
+ 	if (args->core_mask > rknpu_dev->core_mask) {
+ 		LOG_ERROR("invalid rknpu core mask: %#x", args->core_mask);
+ 		goto err_put;
