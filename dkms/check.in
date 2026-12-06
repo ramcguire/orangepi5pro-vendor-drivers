@@ -7,7 +7,8 @@
 # A kernel the drivers didn't build for boots without them: mainline's drivers are
 # blacklisted and the overlays disable their nodes, so the NPU, codecs and RGA are just
 # gone. kernel only warns, and never fails the install. boot logs errors, writes the
-# login message (/run/motd.d) and fails the unit.
+# login message (/run/motd.d) and fails the unit. boot also checks the system DMA heap is
+# render's.
 version=@VERSION@
 packages="@PACKAGES@"
 modules=$(echo "$packages" | tr - _)
@@ -80,6 +81,15 @@ $mod $disk is installed for $kver, but the package is $version: run dkms autoins
 $mod: $running is loaded, $disk installed: reboot."
 		fi
 	done
+	# The udev rule opens heaps by name: a renamed system heap would leave the NPU to root.
+	heap=/dev/dma_heap/system
+	if [ ! -c "$heap" ]; then
+		problems="$problems
+$heap is missing: librknnrt can't allocate."
+	elif [ "$(stat -c '%G %a' "$heap")" != "render 660" ]; then
+		problems="$problems
+$heap is $(stat -c '%U:%G %a' "$heap"), not root:render 660: see 60-rockchip-vendor.rules."
+	fi
 	if [ -z "$problems" ]; then
 		rm -f "$motd"
 		echo "$packages $version loaded"
