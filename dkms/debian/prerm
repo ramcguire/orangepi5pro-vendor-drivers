@@ -11,6 +11,10 @@ case "$1" in
 		done
 		;;
 esac
+if [ "$1" = remove ]; then
+	systemctl disable orangepi5pro-vendor-drivers.service 2> /dev/null || true
+	rm -f /run/motd.d/orangepi5pro-vendor-drivers
+fi
 if [ "$1" = remove ] && [ -f $env ]; then
 	keep=
 	line=$(sed -n "s/^user_overlays=//p" $env)

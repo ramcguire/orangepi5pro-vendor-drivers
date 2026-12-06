@@ -1,0 +1,3 @@
+#!/bin/sh
+# After DKMS's own hook (the name sorts after it): warn if it didn't build the drivers.
+exec /usr/lib/orangepi5pro-vendor-drivers/check kernel "$1"

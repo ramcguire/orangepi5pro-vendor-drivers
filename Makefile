@@ -40,6 +40,12 @@ deb: src $(dtbos)
 			dkms/dkms.conf.in > $(root)/usr/src/$(p)-$(VERSION)/dkms.conf &&) true
 	install -D -m 644 udev/60-rockchip-vendor.rules $(root)/usr/lib/udev/rules.d/60-rockchip-vendor.rules
 	install -D -m 644 dkms/modprobe.conf $(root)/usr/lib/modprobe.d/$(NAME).conf
+	install -d $(root)/usr/lib/$(NAME)
+	sed -e 's/@VERSION@/$(VERSION)/' -e 's/@PACKAGES@/$(PACKAGES)/' dkms/check.in > $(root)/usr/lib/$(NAME)/check
+	chmod 755 $(root)/usr/lib/$(NAME)/check
+	install -D -m 755 dkms/kernel-hook $(root)/etc/kernel/postinst.d/zz-$(NAME)
+	install -D -m 755 dkms/kernel-hook $(root)/etc/kernel/header_postinst.d/zz-$(NAME)
+	install -D -m 644 dkms/$(NAME).service $(root)/usr/lib/systemd/system/$(NAME).service
 	install -d $(root)/boot/overlay-user $(root)/DEBIAN
 	install -m 644 $(dtbos) $(root)/boot/overlay-user/
 	$(foreach f,control postinst prerm,\

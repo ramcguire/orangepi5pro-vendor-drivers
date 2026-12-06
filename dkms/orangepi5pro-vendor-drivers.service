@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the vendor MPP, RGA3 and NPU drivers are loaded
+Documentation=file:///usr/lib/orangepi5pro-vendor-drivers/check
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/orangepi5pro-vendor-drivers/check boot
+
+[Install]
+WantedBy=multi-user.target

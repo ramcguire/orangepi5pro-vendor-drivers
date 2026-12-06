@@ -33,8 +33,9 @@ insert_final_newline = false
 [*.md]
 indent_size = unset
 
-# Maintainer scripts are shell; control continues lines with one space.
-[dkms/debian/{postinst,prerm}]
+# Shell without a .sh name: the maintainer scripts, the check and its hook. control continues
+# lines with one space.
+[{dkms/debian/{postinst,prerm},dkms/check.in,dkms/kernel-hook}]
 indent_style = tab
 
 [dkms/debian/control]
