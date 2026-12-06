@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: opi5 <noreply@example.invalid>
+Date: Tue, 1 Dec 2026 00:00:00 +0000
+Subject: [PATCH] media: rockchip: mpp: rkvenc2: refuse wrapping register
+ ranges
+
+rkvenc2 found the classes a register request covers from offset + size
+- 4, in u32. offset 0x40 with size 0xffffffd0 wrapped to 0xc, matched
+the first class, and left a size of ~4 GB for it. copy_from_user()
+refuses that size for a write, but for a read, rkvenc_finish() copied
+registers into the 92-byte class buffer until the MMIO mapping ran out.
+
+Refuse register requests under 4 bytes or past 4 GB.
+---
+ drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c b/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
+index 46ffc90fcbc4..202d7ca05ae7 100644
+--- a/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
++++ b/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
+@@ -945,6 +945,18 @@ static int rkvenc_extract_task_msg(struct mpp_session *session,
+ 		req = &msgs->reqs[i];
+ 		if (!req->size)
+ 			continue;
++		/*
++		 * opi5: req_over_class() and rkvenc_update_req() compute the last
++		 * register in u32; a wrapped one gave a ~4 GB size for a class.
++		 */
++		if ((req->cmd == MPP_CMD_SET_REG_WRITE ||
++		     req->cmd == MPP_CMD_SET_REG_READ) &&
++		    (req->size < sizeof(u32) || req->offset > U32_MAX - req->size)) {
++			mpp_err("bad register range, offset %08x size %u\n",
++				req->offset, req->size);
++			ret = -EINVAL;
++			goto fail;
++		}
+ 
+ 		switch (req->cmd) {
+ 		case MPP_CMD_SET_REG_WRITE: {
