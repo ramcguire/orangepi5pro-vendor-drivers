@@ -59,7 +59,7 @@ index 3daf18d1399d..a900466b899c 100644
  obj-$(CONFIG_ROCKCHIP_MPP_SERVICE) += rk_vcodec.o
 +obj-$(CONFIG_ROCKCHIP_MPP_KUNIT_TEST) += mpp_kunit.o
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_common.c b/drivers/media/platform/rockchip/mpp/mpp_common.c
-index f04c61a2a63a..9bc5df87078a 100644
+index 88c347de1008..02467549801e 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_common.c
 +++ b/drivers/media/platform/rockchip/mpp/mpp_common.c
 @@ -30,6 +30,7 @@
@@ -87,7 +87,7 @@ index f04c61a2a63a..9bc5df87078a 100644
  
  static inline int mpp_msg_is_last(struct mpp_request *req)
  {
-@@ -1968,6 +1970,7 @@ int mpp_check_req(struct mpp_request *req, int base,
+@@ -1979,6 +1981,7 @@ int mpp_check_req(struct mpp_request *req, int base,
  
  	return 0;
  }
@@ -96,10 +96,10 @@ index f04c61a2a63a..9bc5df87078a 100644
  int mpp_extract_reg_offset_info(struct reg_offset_info *off_inf,
  				struct mpp_request *req)
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_common.h b/drivers/media/platform/rockchip/mpp/mpp_common.h
-index 1be32bf6e6e5..06008728a99a 100644
+index 4d3b257b6a2a..0a7e0e49fe7f 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_common.h
 +++ b/drivers/media/platform/rockchip/mpp/mpp_common.h
-@@ -635,6 +635,10 @@ int mpp_translate_reg_address(struct mpp_session *session,
+@@ -636,6 +636,10 @@ int mpp_translate_reg_address(struct mpp_session *session,
  
  int mpp_check_req(struct mpp_request *req, int base,
  		  int max_size, u32 off_s, u32 off_e);
