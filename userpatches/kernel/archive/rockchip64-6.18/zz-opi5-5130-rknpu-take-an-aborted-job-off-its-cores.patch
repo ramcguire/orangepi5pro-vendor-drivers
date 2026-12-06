@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: opi5 <noreply@example.invalid>
+Date: Tue, 1 Dec 2026 00:00:00 +0000
+Subject: [PATCH] rknpu: take an aborted job off its cores
+
+An IRQ whose status doesn't match the job's int_mask, which comes from
+the user's tasks, sets irq_entry but leaves the job on the core. Abort
+only cleared jobs without irq_entry, so after a timeout the job was
+freed while still the core's: nothing more ran there, and the next IRQ
+used the freed job.
+
+Abort now always takes the job off, waits for a handler that may still
+hold it, then starts what queued behind it. A handler finding its job
+gone leaves it to the abort.
+---
+ drivers/rknpu/src/include/rknpu_drv.h |  1 +
+ drivers/rknpu/src/rknpu_drv.c         |  1 +
+ drivers/rknpu/src/rknpu_job.c         | 43 +++++++++++++++++++++++----
+ 3 files changed, 40 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/rknpu/src/include/rknpu_drv.h b/drivers/rknpu/src/include/rknpu_drv.h
+index 2770c0bbe0fc..414f0abd233e 100644
+--- a/drivers/rknpu/src/include/rknpu_drv.h
++++ b/drivers/rknpu/src/include/rknpu_drv.h
+@@ -100,6 +100,7 @@ struct rknpu_subcore_data {
+ 	struct rknpu_job *job;
+ 	int64_t task_num;
+ 	struct rknpu_timer timer;
++	int irq; /* opi5: for rknpu_job_abort() */
+ };
+ 
+ /**
+diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
+index 8fad104119d8..1547f1d15292 100644
+--- a/drivers/rknpu/src/rknpu_drv.c
++++ b/drivers/rknpu/src/rknpu_drv.c
+@@ -1285,6 +1285,7 @@ static int rknpu_register_irq(struct platform_device *pdev,
+ 				      config->irqs[i].name, ret);
+ 			return ret;
+ 		}
++		rknpu_dev->subcore_datas[i].irq = irq;
+ 	}
+ #endif
+ 
+diff --git a/drivers/rknpu/src/rknpu_job.c b/drivers/rknpu/src/rknpu_job.c
+index cc9b70f75ede..1d4fda8829e5 100644
+--- a/drivers/rknpu/src/rknpu_job.c
++++ b/drivers/rknpu/src/rknpu_job.c
+@@ -6,6 +6,7 @@
+ 
+ #include <linux/slab.h>
+ #include <linux/delay.h>
++#include <linux/interrupt.h>
+ #include <linux/sync_file.h>
+ #include <linux/io.h>
+ 
+@@ -493,6 +494,18 @@ static void rknpu_job_done(struct rknpu_job *job, int ret, int core_index)
+ 	ktime_t now;
+ 	unsigned long flags;
+ 	int max_submit_number = rknpu_dev->config->max_submit_number;
++	bool aborted;
++
++	subcore_data = &rknpu_dev->subcore_datas[core_index];
++
++	/* opi5: rknpu_job_abort() took the job off the core; it frees it. */
++	spin_lock_irqsave(&rknpu_dev->irq_lock, flags);
++	aborted = subcore_data->job != job;
++	spin_unlock_irqrestore(&rknpu_dev->irq_lock, flags);
++	if (aborted) {
++		rknpu_job_next(rknpu_dev, core_index);
++		return;
++	}
+ 
+ 	if (atomic_inc_return(&job->submit_count[core_index]) <
+ 	    (rknpu_get_task_number(job, core_index) + max_submit_number - 1) /
+@@ -501,11 +514,13 @@ static void rknpu_job_done(struct rknpu_job *job, int ret, int core_index)
+ 		return;
+ 	}
+ 
+-	subcore_data = &rknpu_dev->subcore_datas[core_index];
+-
+ 	spin_lock_irqsave(&rknpu_dev->irq_lock, flags);
+-	subcore_data->job = NULL;
+-	subcore_data->task_num -= rknpu_get_task_number(job, core_index);
++	/* opi5: unless an abort since cleared it and the core took another */
++	if (subcore_data->job == job) {
++		subcore_data->job = NULL;
++		subcore_data->task_num -=
++			rknpu_get_task_number(job, core_index);
++	}
+ 	now = ktime_get();
+ 	job->hw_elapse_time = ktime_sub(now, job->hw_commit_time);
+ 	subcore_data->timer.busy_time += ktime_sub(now, job->hw_recoder_time);
+@@ -606,7 +621,12 @@ static void rknpu_job_abort(struct rknpu_job *job)
+ 	for (i = 0; i < rknpu_dev->config->num_irqs; i++) {
+ 		if (job->args->core_mask & rknpu_core_mask(i)) {
+ 			subcore_data = &rknpu_dev->subcore_datas[i];
+-			if (job == subcore_data->job && !job->irq_entry[i]) {
++			/*
++			 * opi5: even after an IRQ (irq_entry). One with a status
++			 * other than int_mask leaves the job on the core, and
++			 * the next IRQ there would use it once freed.
++			 */
++			if (job == subcore_data->job) {
+ 				subcore_data->job = NULL;
+ 				subcore_data->task_num -=
+ 					rknpu_get_task_number(job, i);
+@@ -621,6 +641,13 @@ static void rknpu_job_abort(struct rknpu_job *job)
+ 	}
+ 	spin_unlock_irqrestore(&rknpu_dev->irq_lock, flags);
+ 
++	/* opi5: a handler that took the job before may still be using it. */
++	for (i = 0; i < rknpu_dev->config->num_irqs; i++) {
++		if ((job->args->core_mask & rknpu_core_mask(i)) &&
++		    rknpu_dev->subcore_datas[i].irq > 0)
++			synchronize_irq(rknpu_dev->subcore_datas[i].irq);
++	}
++
+ 	if (job->ret == -ETIMEDOUT) {
+ 		LOG_ERROR("job timeout, flags: %#x:\n", job->flags);
+ 		for (i = 0; i < rknpu_dev->config->num_irqs; i++) {
+@@ -648,6 +675,12 @@ static void rknpu_job_abort(struct rknpu_job *job)
+ 			ktime_us_delta(ktime_get(), job->timestamp));
+ 	}
+ 
++	/* opi5: start what queued behind it, or it waits for the next submit */
++	for (i = 0; i < rknpu_dev->config->num_irqs; i++) {
++		if (job->args->core_mask & rknpu_core_mask(i))
++			rknpu_job_next(rknpu_dev, i);
++	}
++
+ 	rknpu_job_cleanup(job);
+ }
+ 

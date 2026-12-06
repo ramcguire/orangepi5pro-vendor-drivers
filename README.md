@@ -106,6 +106,7 @@ The thousands digit is the purpose.
 | `5100` | debugfs read-only: writes bypassed power and rate management |
 | `5110` | Harden shared state (ours) |
 | `5120` | Refuse jobs without PC mode (ours) |
+| `5130` | Take an aborted job off its cores (ours) |
 | **6xxx: KUnit tests (ours)** | Modules only; loading one runs it and taints the kernel |
 | `6010` | `mpp_kunit`: the ABI (1010), command filter, request bounds (4010), CCU timeout (3010). With `CONFIG_KUNIT`, the functions under test are exported in `EXPORTED_FOR_KUNIT_TESTING` |
 | `6020` | `rga_kunit`: the request filter, one base address per buffer (2010), as header inlines, since `rga3.ko` won't load without RGA cores |
@@ -138,6 +139,7 @@ With them, Ethernet came up on 14 of 14 boots, against 15 of 32 without. Armbian
 - **`5050`, NPU:** userspace addresses used as kernel pointers, unchecked task indices. Buffers are now the caller's own and reference-counted.
 - **`5110`, NPU:** kernel addresses handed out as buffer handles, a renice to -20 without `CAP_SYS_NICE`, and resets, bandwidth changes and counter clears from any client under the others' jobs. The last are now ignored without `CAP_SYS_ADMIN`, though a job with a zero timeout still makes the driver reset the NPU.
 - **`5120`, NPU:** a job submitted without PC mode, freed while still queued, then run by the driver.
+- **`5130`, NPU:** a job freed while still on its core, after an IRQ with an unexpected status, then completed by the driver.
 
 **Not fixed:**
 - Userspace programs the codec registers, so a client can make the hardware DMA anywhere in the shared IOMMU domain. This is a hardware design limit.
