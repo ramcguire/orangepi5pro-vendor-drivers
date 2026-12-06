@@ -1,0 +1,39 @@
+# Armbian's DTB with our overlays, as dkms-check reads it back for each kernel:
+# path, status (okay when unset), compatible. Mainline's nodes keep their path.
+/npu@fdab0000 okay rockchip,rk3588-rknpu rockchip,rknpu
+/iommu@fdab9000 okay rockchip,rk3588-iommu rockchip,rk3568-iommu
+/npu@fdac0000 disabled rockchip,rk3588-rknn-core
+/iommu@fdaca000 disabled rockchip,rk3588-iommu rockchip,rk3568-iommu
+/npu@fdad0000 disabled rockchip,rk3588-rknn-core
+/iommu@fdada000 disabled rockchip,rk3588-iommu rockchip,rk3568-iommu
+/opp-table-npu okay operating-points-v2
+/rga@fdb60000 okay rockchip,rga3_core0
+/iommu@fdb60f00 okay rockchip,rk3588-iommu rockchip,rk3568-iommu
+/rga@fdb70000 okay rockchip,rga3_core1
+/iommu@fdb70f00 okay rockchip,rk3588-iommu rockchip,rk3568-iommu
+/rga@fdb80000 okay rockchip,rga2_core0
+/mpp-srv okay rockchip,mpp-service
+/rkvenc-ccu okay rockchip,rkv-encoder-v2-ccu
+/rkvenc-core@fdbd0000 okay rockchip,rkv-encoder-v2-core
+/iommu@fdbdf000 okay rockchip,rk3568-iommu
+/rkvenc-core@fdbe0000 okay rockchip,rkv-encoder-v2-core
+/iommu@fdbef000 okay rockchip,rk3568-iommu
+/rkvdec-ccu@fdc30000 okay rockchip,rkv-decoder-v2-ccu
+/rkvdec-core@fdc38000 okay rockchip,rkv-decoder-v2
+/iommu@fdc38700 okay rockchip,rk3568-iommu
+/video-codec@fdc38000 disabled rockchip,rk3588-vdec
+/rkvdec-core@fdc48000 okay rockchip,rkv-decoder-v2
+/iommu@fdc48700 okay rockchip,rk3568-iommu
+/video-codec@fdc40000 disabled rockchip,rk3588-vdec
+/iommu@fdc40700 disabled rockchip,rk3588-iommu rockchip,rk3568-iommu
+
+# Overlay nodes at a path Armbian's DTB already has, so merged into its node, keeping
+# the node's other properties: dkms-check fails on any other. A kernel needn't have
+# them all: the RGA3 ones are mainline's from v7.2.
+lands /aliases
+lands /npu@fdab0000
+lands /iommu@fdc38700
+lands /rga@fdb60000
+lands /iommu@fdb60f00
+lands /rga@fdb70000
+lands /iommu@fdb70f00

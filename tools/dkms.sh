@@ -122,9 +122,75 @@ version() {
 	echo "$version"
 }
 
+# merged_nodes <dtb>: each node of tools/merged-dt.txt that differs, and fails on one.
+merged_nodes() {
+	local dtb=$1 path want got st bad=0
+	while read -r path want; do
+		[[ -n $path && $path != \#* && $path != lands ]] || continue
+		if got=$(fdtget -t s "$dtb" "$path" compatible 2> /dev/null); then
+			st=$(fdtget -t s "$dtb" "$path" status 2> /dev/null) || st=okay
+			got="$st $got"
+		else
+			got="no node"
+		fi
+		[[ $got == "$want" ]] || { bad=1; echo "  $path: $got, not $want"; }
+	done < "$here/tools/merged-dt.txt"
+	return "$bad"
+}
+
+# builtins <kernel>: each module dkms/modprobe.conf blacklists that the kernel builds in,
+# where a blacklist does nothing, or that no Makefile in its headers builds; fails on one.
+builtins() {
+	local src=/usr/src/linux-headers-$1 m re sym bad=0
+	while read -r m; do
+		re="^obj-\\\$\((CONFIG_[A-Z0-9_]+)\)[[:space:]]*[:+]?=[[:space:]]*${m//_/[-_]}\.o"
+		sym=$(grep -rhE --include=Makefile "$re" "$src/drivers" | sed -E "s/$re.*/\1/" | head -1)
+		if [[ -z $sym ]]; then
+			bad=1
+			echo "  $m: no Makefile builds it"
+		elif grep -qx "$sym=y" "$src/.config"; then
+			bad=1
+			echo "  $m: built in ($sym=y), so the blacklist does nothing"
+		fi
+	done < <(sed -n 's/^blacklist //p' "$here/dkms/modprobe.conf")
+	return "$bad"
+}
+
+# landings <dtb> <dtbo>...: each overlay node at a path the DTB already has, which
+# fdtoverlay merges into that node, unless tools/merged-dt.txt lists it; fails on one.
+landings() {
+	local dtb=$1 o f t l c path bad=0
+	local -a allowed
+	shift
+	mapfile -t allowed < <(sed -n 's/^lands //p' "$here/tools/merged-dt.txt")
+	for o; do
+		for f in $(fdtget -l "$o" /); do
+			[[ $f == fragment@* ]] || continue
+			# A label's target is in __fixups__.
+			if ! t=$(fdtget -t s "$o" "/$f" target-path 2> /dev/null); then
+				t=
+				for l in $(fdtget -p "$o" /__fixups__); do
+					if [[ " $(fdtget -t s "$o" /__fixups__ "$l") " == *" /$f:target:0 "* ]]; then
+						t=$(fdtget -t s "$dtb" /__symbols__ "$l")
+						break
+					fi
+				done
+			fi
+			for c in $(fdtget -l "$o" "/$f/__overlay__"); do
+				path=${t%/}/$c
+				if fdtget -p "$dtb" "$path" > /dev/null 2>&1 && [[ " ${allowed[*]} " != *" $path "* ]]; then
+					bad=1
+					echo "  $path: ${o##*/} lands on the DTB's node"
+				fi
+			done
+		done
+	done
+	return "$bad"
+}
+
 check() {
 	local repo=${ARMBIAN_APT:-https://apt.armbian.com} suite=${ARMBIAN_SUITE:-trixie}
-	local check=$out/dkms-check status=0 spec pkg ver kernel deb dtb logs make_log ours v overlays
+	local check=$out/dkms-check status=0 spec pkg ver kernel deb dtb logs make_log ours v overlays ok
 	local -a specs=("$@") pkgs=() kernels=() dtbs=()
 	[[ ${#specs[@]} -gt 0 ]] || specs=("linux-headers-$branch-$family")
 	[[ $(uname -m) == aarch64 ]] || die "needs arm64 (mise run dkms-check)"
@@ -173,6 +239,13 @@ EOF
 		rm -rf "$logs"
 		mkdir -p "$logs"
 		echo "== $kernel"
+		if builtins "$kernel" > "$logs/builtins.log"; then
+			echo "blacklisted modules: not built in"
+		else
+			status=1
+			echo "blacklisted modules: FAILED"
+			cat "$logs/builtins.log"
+		fi
 		for pkg in "${packages[@]}"; do
 			make_log=/var/lib/dkms/$pkg/$v/build/make.log
 			# --force: the postinst may have built it for the newest kernel already.
@@ -195,7 +268,9 @@ EOF
 		done
 	done
 
-	# Fails on a label or path the overlays need that Armbian's DTB lacks.
+	# Fails on a label or path the overlays need that Armbian's DTB lacks, a node whose
+	# status or compatible tools/merged-dt.txt doesn't expect, or an unlisted overlay node
+	# at a path Armbian's DTB has.
 	for deb in "${dtbs[@]}"; do
 		rm -rf "$tmp/dtb"
 		dpkg-deb -x "$deb" "$tmp/dtb"
@@ -204,7 +279,16 @@ EOF
 			status=1
 			echo "${deb##*/}: no $board_dt.dtb"
 		elif fdtoverlay -i "$dtb" -o "$tmp/merged.dtb" /boot/overlay-user/*.dtbo 2> "$check/overlays.log"; then
-			echo "${deb##*/}: overlays ok"
+			ok=1
+			merged_nodes "$tmp/merged.dtb" > "$check/merged-dt.log" || ok=0
+			landings "$dtb" /boot/overlay-user/*.dtbo >> "$check/merged-dt.log" || ok=0
+			if [[ $ok == 1 ]]; then
+				echo "${deb##*/}: overlays ok, nodes as expected"
+			else
+				status=1
+				echo "${deb##*/}: overlays apply; nodes FAILED"
+				cat "$check/merged-dt.log"
+			fi
 		else
 			status=1
 			echo "${deb##*/}: overlays FAILED"
