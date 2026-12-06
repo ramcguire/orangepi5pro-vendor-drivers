@@ -2,7 +2,9 @@
 set -e
 env=/boot/armbianEnv.txt
 packages="@PACKAGES@"
+# shellcheck disable=SC2034 # user_overlays reads it.
 overlays="@OVERLAYS@"
+@USER_OVERLAYS@
 
 case "$1" in
 	remove | upgrade | deconfigure)
@@ -14,14 +16,5 @@ esac
 if [ "$1" = remove ]; then
 	systemctl disable orangepi5pro-vendor-drivers.service 2> /dev/null || true
 	rm -f /run/motd.d/orangepi5pro-vendor-drivers
-fi
-if [ "$1" = remove ] && [ -f $env ]; then
-	keep=
-	line=$(sed -n "s/^user_overlays=//p" $env)
-	for x in $line; do
-		case " $overlays " in *" $x "*) ;; *) keep="$keep $x" ;; esac
-	done
-	sed -i '/^user_overlays=/d' $env
-	[ -z "$keep" ] || [ -z "$(tail -c1 $env)" ] || echo >> $env
-	[ -z "$keep" ] || echo "user_overlays=${keep# }" >> $env
+	[ ! -f $env ] || user_overlays
 fi

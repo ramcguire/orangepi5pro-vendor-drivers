@@ -20,6 +20,9 @@ root := $(abspath $(OUT))/deb
 deb := $(abspath $(OUT))/$(NAME)_$(VERSION)_all.deb
 dtbos := $(patsubst overlays/%.dts,$(OUT)/dtbo/%.dtbo,$(wildcard overlays/*.dts))
 overlays := $(notdir $(basename $(dtbos)))
+# dkms/'s placeholders, and the user_overlays function in the maintainer scripts.
+fill = sed -e 's/@VERSION@/$(VERSION)/' -e 's/@PACKAGES@/$(PACKAGES)/' -e 's/@OVERLAYS@/$(overlays)/' \
+	-e '/^@USER_OVERLAYS@$$/{r dkms/debian/user-overlays.sh' -e 'd' -e '}'
 
 .PHONY: all src deb install uninstall
 
@@ -37,12 +40,11 @@ deb: src $(dtbos)
 	$(foreach p,$(PACKAGES),\
 		install -d $(root)/usr/src/$(p)-$(VERSION) && \
 		cp -R $(OUT)/src/$(p)/. $(root)/usr/src/$(p)-$(VERSION)/ && \
-		sed -e 's/@PACKAGE@/$(p)/' -e 's/@MODULE@/$(subst -,_,$(p))/' -e 's/@VERSION@/$(VERSION)/' \
-			dkms/dkms.conf.in > $(root)/usr/src/$(p)-$(VERSION)/dkms.conf &&) true
+		$(fill) -e 's/@PACKAGE@/$(p)/' -e 's/@MODULE@/$(subst -,_,$(p))/' dkms/dkms.conf.in > $(root)/usr/src/$(p)-$(VERSION)/dkms.conf &&) true
 	install -D -m 644 udev/60-rockchip-vendor.rules $(root)/usr/lib/udev/rules.d/60-rockchip-vendor.rules
 	install -D -m 644 dkms/modprobe.conf $(root)/usr/lib/modprobe.d/$(NAME).conf
 	install -d $(root)/usr/lib/$(NAME)
-	sed -e 's/@VERSION@/$(VERSION)/' -e 's/@PACKAGES@/$(PACKAGES)/' dkms/check.in > $(root)/usr/lib/$(NAME)/check
+	$(fill) dkms/check.in > $(root)/usr/lib/$(NAME)/check
 	chmod 755 $(root)/usr/lib/$(NAME)/check
 	install -D -m 755 dkms/kernel-hook $(root)/etc/kernel/postinst.d/zz-$(NAME)
 	install -D -m 755 dkms/kernel-hook $(root)/etc/kernel/header_postinst.d/zz-$(NAME)
@@ -50,8 +52,7 @@ deb: src $(dtbos)
 	install -d $(root)/boot/overlay-user $(root)/DEBIAN
 	install -m 644 $(dtbos) $(root)/boot/overlay-user/
 	$(foreach f,control postinst prerm,\
-		sed -e 's/@VERSION@/$(VERSION)/' -e 's/@PACKAGES@/$(PACKAGES)/' -e 's/@OVERLAYS@/$(overlays)/' \
-			dkms/debian/$(f) > $(root)/DEBIAN/$(f) &&) true
+		$(fill) dkms/debian/$(f) > $(root)/DEBIAN/$(f) &&) true
 	chmod 755 $(root)/DEBIAN/postinst $(root)/DEBIAN/prerm
 	dpkg-deb --root-owner-group -Zxz --build $(root) $(deb)
 	rm -rf $(root)
