@@ -3,12 +3,13 @@
 #
 #   check kernel <version>   # after a kernel or its headers install: did DKMS build them?
 #   check boot               # at boot: are they loaded, and the installed build?
+#   check reload             # after an upgrade: swap the loaded modules for the new build
 #
 # A kernel the drivers didn't build for boots without them: mainline's drivers are
 # blacklisted and the overlays disable their nodes, so the NPU, codecs and RGA are just
 # gone. kernel only warns, and never fails the install. boot logs errors, writes the
 # login message (/run/motd.d) and fails the unit. boot also checks the system DMA heap is
-# render's.
+# render's. reload leaves a module in use, or one DKMS didn't build, as it is.
 version=@VERSION@
 packages="@PACKAGES@"
 modules=$(echo "$packages" | tr - _)
@@ -106,8 +107,31 @@ $heap is $(stat -c '%U:%G %a' "$heap"), not root:render 660: see 60-rockchip-ven
 	return 1
 }
 
+reload() {
+	kver=$(uname -r) all=1
+	for mod in $modules; do
+		if [ ! -d "/sys/module/$mod" ]; then
+			all=
+		elif [ "$(modinfo -k "$kver" -F opi5_version "$mod" 2> /dev/null)" != "$version" ]; then
+			all=
+			echo "$mod: $version isn't built for $kver; keeping the loaded one"
+		elif ! modprobe -r "$mod" 2> /dev/null; then
+			all=
+			echo "$mod is in use: stop its users and run $0 reload, or reboot"
+		elif modprobe "$mod"; then
+			echo "$mod $version loaded"
+		else
+			all=
+			echo "$mod $version didn't load: see the kernel log"
+		fi
+	done
+	# A login message from boot would still say to reboot.
+	[ -z "$all" ] || [ ! -f "$motd" ] || boot > /dev/null || true
+}
+
 case ${1:-} in
 kernel) kernel "${2:?kernel version}" || true ;;
 boot) boot ;;
-*) sed -n '2,5p' "$0" >&2; exit 2 ;;
+reload) reload ;;
+*) sed -n '2,6p' "$0" >&2; exit 2 ;;
 esac

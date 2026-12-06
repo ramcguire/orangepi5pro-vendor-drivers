@@ -29,4 +29,6 @@ if [ "$1" = configure ]; then
 	# The boot check; and a warning now if DKMS didn't build them for the running kernel.
 	systemctl enable orangepi5pro-vendor-drivers.service 2> /dev/null || true
 	/usr/lib/orangepi5pro-vendor-drivers/check kernel "$(uname -r)"
+	# An upgrade's modules now, rather than at the next boot.
+	/usr/lib/orangepi5pro-vendor-drivers/check reload
 fi
