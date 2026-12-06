@@ -6,6 +6,10 @@
 # here, and the build fails if one isn't in the final .config (an unmet dependency drops
 # it silently).
 
+# RGA's debugfs can reset a core mid-job: only with RGA_DEBUG_FS=1.
+declare -g opi5_rga_debug_fs=n
+[[ "${RGA_DEBUG_FS:-}" != 1 ]] || opi5_rga_debug_fs=y
+
 declare -g -a OPI5_KERNEL_CONFIG=(
 	# MPP (1020-1040): rk_vcodec.ko.
 	ROCKCHIP_MPP_SERVICE=m
@@ -16,7 +20,7 @@ declare -g -a OPI5_KERNEL_CONFIG=(
 	# Multi-RGA (1050): rga3.ko. FFmpeg's scale_rkrga needs ASYNC.
 	ROCKCHIP_MULTI_RGA=m
 	ROCKCHIP_RGA_ASYNC=y
-	ROCKCHIP_RGA_DEBUG_FS=y
+	"ROCKCHIP_RGA_DEBUG_FS=${opi5_rga_debug_fs}"
 	ROCKCHIP_RGA_PROC_FS=n
 	ROCKCHIP_RGA_GENPOOL=n
 
