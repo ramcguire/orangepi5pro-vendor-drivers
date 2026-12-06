@@ -1,4 +1,4 @@
-/* Bad requests the 5050 NPU hardening patch must refuse without touching memory.
+/* Bad requests the 5050 and 5110-5140 NPU hardening patches must refuse without touching memory.
  * Build with tests/Makefile, then run on the board as root: ./rknpu-abuse
  * Never run it against a driver without 5050: case 2 dereferences a wild pointer there. */
 #include <errno.h>
@@ -9,8 +9,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+struct action { __u32 flags, value; };
 struct mem_create { __u32 handle, flags; __u64 size, obj_addr, dma_addr, sram_size; __s32 domain; __u32 core_mask; };
 struct mem_destroy { __u32 handle, reserved; __u64 obj_addr; };
 struct mem_sync { __u32 flags, reserved; __u64 obj_addr, offset, size; };
@@ -21,6 +24,11 @@ struct submit {
 	__u32 core_mask; __s32 fence_fd; struct subcore subcore_task[5];
 };
 #define MAGIC 'r'
+#define ACTION _IOWR(MAGIC, 0x00, struct action)
+#define JOB_PC 1
+#define JOB_NONBLOCK 2
+#define ACT_RESET 6
+#define SET_PROC_NICE 19
 #define SUBMIT _IOWR(MAGIC, 0x01, struct submit)
 #define SUBMIT_SHORT _IOC(_IOC_READ | _IOC_WRITE, MAGIC, 0x01, 8)
 #define CREATE _IOWR(MAGIC, 0x02, struct mem_create)
@@ -64,9 +72,12 @@ int main(void)
 	struct mem_create create = { .size = 1ULL << 40 };
 	struct mem_sync sync = { .obj_addr = WILD };
 	struct mem_destroy destroy = { .obj_addr = WILD };
-	struct submit submit = { .task_obj_addr = WILD, .task_number = 1, .core_mask = 1,
+	struct submit submit = { .flags = JOB_PC, .task_obj_addr = WILD, .task_number = 1, .core_mask = 1,
 				 .subcore_task = { { 0, 1 } } };
+	struct action renice = { SET_PROC_NICE, (__u32)-20 }, reset = { ACT_RESET, 0 };
 	__u64 obj;
+	pid_t pid;
+	int status;
 
 	if (npu < 0 || other < 0) {
 		perror("/dev/rknpu");
@@ -110,8 +121,38 @@ int main(void)
 	expect("14 MEM_DESTROY on our import", ioctl(npu, DESTROY, &destroy), 0);
 	expect("15 MEM_SYNC after destroy (was a use-after-free)", ioctl(npu, SYNC, &sync), EINVAL);
 	expect("16 MEM_DESTROY twice (was a double free)", ioctl(npu, DESTROY, &destroy), 0);
+	errno = EFAULT;
+	/* Kernel addresses start at 0xffff000000000000 (48-bit VA); handles count from 1. */
+	expect("17 obj_addr is a handle, not a kernel address", obj < (1ULL << 32) ? 0 : -1, 0);
 
-	import(npu, &buf_fd);  /* left for close to free */
+	/* As nobody, on the open fd: no CAP_SYS_NICE, RLIMIT_NICE or CAP_SYS_ADMIN. */
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0) {
+		struct rlimit none = { 0, 0 };
+
+		failures = 0;
+		if (setrlimit(RLIMIT_NICE, &none) || setgid(65534) || setuid(65534))
+			_exit(100);
+		expect("18 SET_PROC_NICE -20 as nobody", ioctl(npu, ACTION, &renice), EPERM);
+		expect("19 ACT_RESET as nobody (ignored)", ioctl(npu, ACTION, &reset), 0);
+		fflush(stdout);
+		_exit(failures);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) == 100) {
+		printf("FAIL 18-19: couldn't run as nobody\n");
+		failures++;
+	} else {
+		failures += WEXITSTATUS(status);
+	}
+
+	/* Left for close to free. */
+	submit.task_obj_addr = import(npu, &buf_fd);
+	submit.subcore_task[2] = (struct subcore){ 0, 1 };
+	submit.flags = 0;
+	expect("20 SUBMIT without PC mode (was freed while queued)", ioctl(npu, SUBMIT, &submit), EINVAL);
+	submit.flags = JOB_PC | JOB_NONBLOCK;
+	expect("21 SUBMIT non-blocking (raced its timeout)", ioctl(npu, SUBMIT, &submit), EINVAL);
 	close(buf_fd);
 	close(other);
 	close(npu);

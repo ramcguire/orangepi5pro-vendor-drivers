@@ -131,7 +131,7 @@ With them, Ethernet came up on 14 of 14 boots, against 15 of 32 without. Armbian
 
 ## Hardening
 
-`4010`, `4020` and `5050` are ours, from reading the vendor code. Without them, any process with the devices (`video` and `render` with the udev rule, or a container) could corrupt kernel memory. They pass the abuse tests (`tests/`; each file's header says how to run it). If other userspace hits a check, the kernel log names it.
+`4010`, `4020`, `4040`, `4050`, `5050` and `5110`-`5140` are ours, from reading the vendor code. Without them, any process with the devices (`video` and `render` with the udev rule, or a container) could corrupt kernel memory. All pass the abuse tests (`tests/`; each file's header says how to run it). If other userspace hits a check, the kernel log names it.
 
 - **`4010`, MPP:** bounds checks done in `int` (a 2 GB offset passed), unchecked register-table and RCB indices, rkvenc2 array overruns, any fd accepted as a session.
 - **`4020`, RGA:** physical addresses mapped as given, a kernel pointer taken from userspace, and global request ids and buffer handles, so one client could cancel or free another's.
