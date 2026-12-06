@@ -91,6 +91,7 @@ The thousands digit is the purpose.
 | `4010` | MPP: bound user requests |
 | `4020` | RGA: own requests and buffers |
 | `4030` | MPP: procfs read-only |
+| `4040` | MPP: bound register translation |
 | **5xxx: NPU** (`rknpu.ko`) | |
 | `5010` | [w568w/rknpu-module](https://github.com/w568w/rknpu-module) at `a8792fe6b633`, unchanged |
 | `5020` | [mack42/OrangePi5Pro](https://github.com/mack42/OrangePi5Pro)'s mainline port at `6798f7e8af4e`: memory ioctls, devfreq, multi-core, `/dev/rknpu` |
@@ -129,6 +130,7 @@ With them, Ethernet came up on 14 of 14 boots, against 15 of 32 without. Armbian
 
 - **`4010`, MPP:** bounds checks done in `int` (a 2 GB offset passed), unchecked register-table and RCB indices, rkvenc2 array overruns, any fd accepted as a session.
 - **`4020`, RGA:** physical addresses mapped as given, a kernel pointer taken from userspace, and global request ids and buffer handles, so one client could cancel or free another's.
+- **`4040`, MPP:** register indices from `MPP_CMD_INIT_TRANS_TABLE` and the decoder format from a user register used unchecked, so the driver wrote IOVAs up to 256 KiB past a task.
 - **`5050`, NPU:** userspace addresses used as kernel pointers, unchecked task indices. Buffers are now the caller's own and reference-counted.
 
 **Not fixed:**

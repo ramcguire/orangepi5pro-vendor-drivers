@@ -1,0 +1,225 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: opi5 <noreply@example.invalid>
+Date: Tue, 1 Dec 2026 00:00:00 +0000
+Subject: [PATCH] media: rockchip: mpp: bound register translation
+
+MPP_CMD_INIT_TRANS_TABLE took up to 80 register indices from userspace
+unchecked, and mpp_translate_reg_address() wrote an IOVA back to each
+one: up to 256 KiB past the task's registers. Without a user table, the
+format from a user register indexed the variant's table, 4 entries on
+RK3588's decoder, with up to 1023.
+
+Each variant now carries its table count, and translation refuses a
+format without a table and a register past the task's.
+---
+ drivers/media/platform/rockchip/mpp/mpp_common.c | 13 ++++++++++++-
+ drivers/media/platform/rockchip/mpp/mpp_common.h |  3 ++-
+ .../media/platform/rockchip/mpp/mpp_rkvdec2.c    | 10 +++++++++-
+ .../media/platform/rockchip/mpp/mpp_rkvenc2.c    | 16 +++++++++++++++-
+ 4 files changed, 38 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/media/platform/rockchip/mpp/mpp_common.c b/drivers/media/platform/rockchip/mpp/mpp_common.c
+index f04c61a2a63a..88c347de1008 100644
+--- a/drivers/media/platform/rockchip/mpp/mpp_common.c
++++ b/drivers/media/platform/rockchip/mpp/mpp_common.c
+@@ -1868,7 +1868,7 @@ mpp_task_attach_fd(struct mpp_task *task, int fd)
+ 
+ int mpp_translate_reg_address(struct mpp_session *session,
+ 			      struct mpp_task *task, int fmt,
+-			      u32 *reg, struct reg_offset_info *off_inf)
++			      u32 *reg, u32 reg_num, struct reg_offset_info *off_inf)
+ {
+ 	int i;
+ 	int cnt;
+@@ -1883,6 +1883,11 @@ int mpp_translate_reg_address(struct mpp_session *session,
+ 		struct mpp_dev *mpp = mpp_get_task_used_device(task, session);
+ 		struct mpp_trans_info *trans_info = mpp->var->trans_info;
+ 
++		/* opi5: fmt comes from a user register. */
++		if (fmt < 0 || fmt >= mpp->var->trans_num || !trans_info[fmt].table) {
++			mpp_err("no translation table for format %d\n", fmt);
++			return -EINVAL;
++		}
+ 		cnt = trans_info[fmt].count;
+ 		tbl = trans_info[fmt].table;
+ 	}
+@@ -1892,6 +1897,12 @@ int mpp_translate_reg_address(struct mpp_session *session,
+ 		u32 offset;
+ 		struct mpp_mem_region *mem_region = NULL;
+ 
++		/* opi5: and the table may come from MPP_CMD_INIT_TRANS_TABLE. */
++		if (tbl[i] >= reg_num) {
++			mpp_err("register %u past the %u in the task\n",
++				tbl[i], reg_num);
++			return -EINVAL;
++		}
+ 		if (session->msg_flags & MPP_FLAGS_REG_NO_OFFSET) {
+ 			usr_fd = reg[tbl[i]];
+ 			offset = 0;
+diff --git a/drivers/media/platform/rockchip/mpp/mpp_common.h b/drivers/media/platform/rockchip/mpp/mpp_common.h
+index 1be32bf6e6e5..4d3b257b6a2a 100644
+--- a/drivers/media/platform/rockchip/mpp/mpp_common.h
++++ b/drivers/media/platform/rockchip/mpp/mpp_common.h
+@@ -248,6 +248,7 @@ struct mpp_dev_var {
+ 	/* info for each hardware */
+ 	struct mpp_hw_info *hw_info;
+ 	struct mpp_trans_info *trans_info;
++	int trans_num;
+ 	struct mpp_hw_ops *hw_ops;
+ 	struct mpp_dev_ops *dev_ops;
+ };
+@@ -631,7 +632,7 @@ struct mpp_mem_region *
+ mpp_task_attach_fd(struct mpp_task *task, int fd);
+ int mpp_translate_reg_address(struct mpp_session *session,
+ 			      struct mpp_task *task, int fmt,
+-			      u32 *reg, struct reg_offset_info *off_inf);
++			      u32 *reg, u32 reg_num, struct reg_offset_info *off_inf);
+ 
+ int mpp_check_req(struct mpp_request *req, int base,
+ 		  int max_size, u32 off_s, u32 off_e);
+diff --git a/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c b/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c
+index c4fba02fed3d..37c709ca2bac 100644
+--- a/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c
++++ b/drivers/media/platform/rockchip/mpp/mpp_rkvdec2.c
+@@ -397,7 +397,8 @@ int rkvdec2_task_init(struct mpp_dev *mpp, struct mpp_session *session,
+ 		u32 fmt = RKVDEC_GET_FORMAT(task->reg[reg_fmt]);
+ 
+ 		ret = mpp_translate_reg_address(session, mpp_task,
+-						fmt, task->reg, &task->off_inf);
++						fmt, task->reg, ARRAY_SIZE(task->reg),
++						&task->off_inf);
+ 		if (ret)
+ 			goto fail;
+ 
+@@ -1656,6 +1657,7 @@ static const struct mpp_dev_var rkvdec_v2_data = {
+ 	.device_type = MPP_DEVICE_RKVDEC,
+ 	.hw_info = &rkvdec_v2_hw_info,
+ 	.trans_info = rkvdec_v2_trans,
++	.trans_num = ARRAY_SIZE(rkvdec_v2_trans),
+ 	.hw_ops = &rkvdec_v2_hw_ops,
+ 	.dev_ops = &rkvdec_v2_dev_ops,
+ };
+@@ -1664,6 +1666,7 @@ static const struct mpp_dev_var rkvdec_rk3568_data = {
+ 	.device_type = MPP_DEVICE_RKVDEC,
+ 	.hw_info = &rkvdec_rk356x_hw_info,
+ 	.trans_info = rkvdec_v2_trans,
++	.trans_num = ARRAY_SIZE(rkvdec_v2_trans),
+ 	.hw_ops = &rkvdec_rk3568_hw_ops,
+ 	.dev_ops = &rkvdec_rk3568_dev_ops,
+ };
+@@ -1672,6 +1675,7 @@ static const struct mpp_dev_var rkvdec_rk3528_data = {
+ 	.device_type = MPP_DEVICE_RKVDEC,
+ 	.hw_info = &rkvdec_vdpu382_hw_info,
+ 	.trans_info = rkvdec_v2_trans,
++	.trans_num = ARRAY_SIZE(rkvdec_v2_trans),
+ 	.hw_ops = &rkvdec_vdpu382_hw_ops,
+ 	.dev_ops = &rkvdec_v2_dev_ops,
+ };
+@@ -1680,6 +1684,7 @@ static const struct mpp_dev_var rkvdec_rk3562_data = {
+ 	.device_type = MPP_DEVICE_RKVDEC,
+ 	.hw_info = &rkvdec_vdpu382_hw_info,
+ 	.trans_info = rkvdec_v2_trans,
++	.trans_num = ARRAY_SIZE(rkvdec_v2_trans),
+ 	.hw_ops = &rkvdec_rk3562_hw_ops,
+ 	.dev_ops = &rkvdec_v2_dev_ops,
+ };
+@@ -1688,6 +1693,7 @@ static const struct mpp_dev_var rkvdec_rk3588_data = {
+ 	.device_type = MPP_DEVICE_RKVDEC,
+ 	.hw_info = &rkvdec_v2_hw_info,
+ 	.trans_info = rkvdec_v2_trans,
++	.trans_num = ARRAY_SIZE(rkvdec_v2_trans),
+ 	.hw_ops = &rkvdec_rk3588_hw_ops,
+ 	.dev_ops = &rkvdec_v2_dev_ops,
+ };
+@@ -1696,6 +1702,7 @@ static const struct mpp_dev_var rkvdec_rk3576_data = {
+ 	.device_type = MPP_DEVICE_RKVDEC,
+ 	.hw_info = &rkvdec_vdpu383_hw_info,
+ 	.trans_info = rkvdec_vdpu383_trans,
++	.trans_num = ARRAY_SIZE(rkvdec_vdpu383_trans),
+ 	.hw_ops = &rkvdec_rk3576_hw_ops,
+ 	.dev_ops = &rkvdec_vdpu383_dev_ops,
+ };
+@@ -1704,6 +1711,7 @@ static const struct mpp_dev_var rkvdec_rv1126b_data = {
+ 	.device_type = MPP_DEVICE_RKVDEC,
+ 	.hw_info = &rkvdec_vdpu384a_hw_info,
+ 	.trans_info = rkvdec_vdpu384a_trans,
++	.trans_num = ARRAY_SIZE(rkvdec_vdpu384a_trans),
+ 	.hw_ops = &rkvdec_rv1126b_hw_ops,
+ 	.dev_ops = &rkvdec_vdpu383_dev_ops,
+ };
+diff --git a/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c b/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
+index 4e8742aa656b..46ffc90fcbc4 100644
+--- a/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
++++ b/drivers/media/platform/rockchip/mpp/mpp_rkvenc2.c
+@@ -1210,6 +1210,12 @@ static void *rkvenc_alloc_task(struct mpp_session *session,
+ 
+ 			if (!reg)
+ 				continue;
++			/* opi5: task->fmt comes from a user register */
++			if (fmt >= mpp->var->trans_num || !mpp->var->trans_info[fmt].table) {
++				mpp_err("no translation table for format %u\n", fmt);
++				ret = -EINVAL;
++				goto fail;
++			}
+ 
+ 			if (fmt == RKVENC_FMT_JPEGE && class == RKVENC_CLASS_PIC && fd_bs == -1) {
+ 				int bs_index;
+@@ -1220,7 +1226,9 @@ static void *rkvenc_alloc_task(struct mpp_session *session,
+ 									    bs_index + ss);
+ 			}
+ 
+-			ret = mpp_translate_reg_address(session, mpp_task, fmt, reg, NULL);
++			ret = mpp_translate_reg_address(session, mpp_task, fmt, reg,
++							task->reg[class].size / sizeof(u32),
++							NULL);
+ 			if (ret)
+ 				goto fail;
+ 
+@@ -2784,6 +2792,7 @@ static const struct mpp_dev_var rkvenc_v2_data = {
+ 	.device_type = MPP_DEVICE_RKVENC,
+ 	.hw_info = &rkvenc_v2_hw_info.hw,
+ 	.trans_info = trans_rkvenc_v2,
++	.trans_num = ARRAY_SIZE(trans_rkvenc_v2),
+ 	.hw_ops = &rkvenc_hw_ops,
+ 	.dev_ops = &rkvenc_dev_ops_v2,
+ };
+@@ -2792,6 +2801,7 @@ static const struct mpp_dev_var rkvenc_540c_data = {
+ 	.device_type = MPP_DEVICE_RKVENC,
+ 	.hw_info = &rkvenc_540c_hw_info.hw,
+ 	.trans_info = trans_rkvenc_540c,
++	.trans_num = ARRAY_SIZE(trans_rkvenc_540c),
+ 	.hw_ops = &rkvenc_hw_ops,
+ 	.dev_ops = &vepu540c_dev_ops_v2,
+ };
+@@ -2800,6 +2810,7 @@ static const struct mpp_dev_var rkvenc_510_data = {
+ 	.device_type = MPP_DEVICE_RKVENC,
+ 	.hw_info = &rkvenc_510_hw_info.hw,
+ 	.trans_info = trans_rkvenc_540c,
++	.trans_num = ARRAY_SIZE(trans_rkvenc_540c),
+ 	.hw_ops = &rkvenc_hw_ops,
+ 	.dev_ops = &rkvenc_dev_ops_v2,
+ };
+@@ -2808,6 +2819,7 @@ static const struct mpp_dev_var rkvenc_511_data = {
+ 	.device_type = MPP_DEVICE_RKVENC,
+ 	.hw_info = &rkvenc_511_hw_info.hw,
+ 	.trans_info = trans_rkvenc_511,
++	.trans_num = ARRAY_SIZE(trans_rkvenc_511),
+ 	.hw_ops = &rkvenc_hw_ops,
+ 	.dev_ops = &vepu540c_dev_ops_v2,
+ };
+@@ -2816,6 +2828,7 @@ static const struct mpp_dev_var rkvenc_ccu_data = {
+ 	.device_type = MPP_DEVICE_RKVENC,
+ 	.hw_info = &rkvenc_v2_hw_info.hw,
+ 	.trans_info = trans_rkvenc_v2,
++	.trans_num = ARRAY_SIZE(trans_rkvenc_v2),
+ 	.hw_ops = &rkvenc_hw_ops,
+ 	.dev_ops = &rkvenc_ccu_dev_ops,
+ };
+@@ -2824,6 +2837,7 @@ static const struct mpp_dev_var rkvenc_rk3576_ccu_data = {
+ 	.device_type = MPP_DEVICE_RKVENC,
+ 	.hw_info = &rkvenc_510_hw_info.hw,
+ 	.trans_info = trans_rkvenc_540c,
++	.trans_num = ARRAY_SIZE(trans_rkvenc_540c),
+ 	.hw_ops = &rkvenc_hw_ops,
+ 	.dev_ops = &rkvenc_ccu_dev_ops,
+ };
