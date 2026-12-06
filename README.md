@@ -58,7 +58,7 @@ To undo it: `dd if=/root/bootarea.img of="$dev" bs=32k skip=1 seek=1 count=511 c
 - `modules`: the three drivers, their KUnit tests and the DTB, into `out/drivers/`, with the config of the package in `out/` if there is one.
 - `check`: applies every patch with Armbian's patcher, failing on any that doesn't apply or of ours that needs fuzz, compiles the drivers, and checks that our patches alone give the drivers-only package's sources.
 - `kunit`: boots the built package in QEMU and runs every KUnit suite.
-- `build -- OPI5_DEBUG=yes`: a test kernel with KASAN, UBSAN, lockdep and DMA API checks, for `kunit` and the abuse tests. Not for release.
+- `build -- OPI5_DEBUG=yes`: a test kernel with KASAN, UBSAN, lockdep and DMA API checks, for `kunit` and the abuse tests. Not for release. `RGA_DEBUG_FS=1` keeps RGA's debugfs, which the package leaves out too.
 - `overlays`: `dt/` as overlays for Armbian's DTB, into `overlays/` (committed) and `out/overlays/`. Fails unless they reproduce our DTB, node order included.
 - `deb`: the drivers-only package (`make deb`). `dkms-check`: installs it against Armbian's headers packages (`package[=version]`, default the newest `current`), checks the build and the overlays, and removes it.
 - `queue-import`, `shell`, `queue-export`: edit the patches as git commits (`tools/kernel.sh queue`).
