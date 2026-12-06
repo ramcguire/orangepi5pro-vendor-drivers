@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: opi5 <noreply@example.invalid>
+Date: Tue, 1 Dec 2026 00:00:00 +0000
+Subject: [PATCH] rknpu: refuse non-blocking jobs
+
+An async job's timeout cleanup reads the core's job without the IRQ
+lock, so a job finishing as it times out could be freed twice, and the
+submit read the job's result after scheduling it, when it may already
+be gone. Power was also only held for the ioctl, so a long async job
+ran on cores that had been switched off.
+
+librknnrt only submits blocking jobs, so refuse the rest.
+---
+ drivers/rknpu/src/rknpu_job.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/drivers/rknpu/src/rknpu_job.c b/drivers/rknpu/src/rknpu_job.c
+index 1d4fda8829e5..9cce97bd4630 100644
+--- a/drivers/rknpu/src/rknpu_job.c
++++ b/drivers/rknpu/src/rknpu_job.c
+@@ -904,6 +904,15 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
+ 		goto err_put;
+ 	}
+ 
++	/*
++	 * opi5: async jobs race their own timeout and completion, and power
++	 * is dropped under them. librknnrt only submits blocking jobs.
++	 */
++	if (args->flags & RKNPU_JOB_NONBLOCK) {
++		LOG_ERROR("only blocking jobs are supported\n");
++		goto err_put;
++	}
++
+ 	if (args->core_mask > rknpu_dev->core_mask) {
+ 		LOG_ERROR("invalid rknpu core mask: %#x", args->core_mask);
+ 		goto err_put;
