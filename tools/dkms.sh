@@ -8,7 +8,8 @@
 # src: the drivers' sources from our patches alone, applied to an empty tree (the Makefile
 # runs it on the board, so git and bash only). --against fails unless a patched tree gives
 # the same files and dkms/rknpu/governor.h is still the tree's.
-# Each module carries $VERSION (default: version) as opi5_version.
+# Each module carries $VERSION (default: version) as opi5_version. RGA_DEBUG_FS=1 keeps
+# RGA's debugfs.
 #
 # version: v6.18.63-1 gives 6.18.63.1, then +<n>.g<commit>[.dirty]; untagged 0+g<commit>,
 # without git 0. $GIT_DESCRIBE stands in for git describe.
@@ -58,6 +59,9 @@ sources() {
 		[[ -f $dir/Makefile ]] || mv "$dir/Kbuild" "$dir/Makefile"
 		install -m 644 "$here/dkms/$pkg/Kbuild" "$here/dkms/opi5_version.c" "$dir"
 		echo "#define OPI5_VERSION \"$pkg_version\"" > "$dir/opi5_version.h"
+		if [[ $pkg == rga3 && ${RGA_DEBUG_FS:-} == 1 ]]; then
+			echo "CONFIG_ROCKCHIP_RGA_DEBUG_FS := y" > "$dir/debugfs.mk"
+		fi
 	done
 }
 
