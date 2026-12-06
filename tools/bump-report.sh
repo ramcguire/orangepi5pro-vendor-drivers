@@ -25,7 +25,6 @@ for arg; do
 	esac
 done
 bare=$(kernel_git 2> /dev/null || true)
-# The symbols whose drift matters for our drivers and for hangs.
 symbols='ROCKCHIP|RK_|RKNPU|RGA|MPP|IOMMU|DEVFREQ|DMA_HEAP|DMABUF|LOCKUP|HUNG_TASK|WQ_WATCHDOG|RCU_CPU_STALL'
 
 config_symbols() {

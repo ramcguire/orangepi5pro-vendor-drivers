@@ -128,7 +128,7 @@ index 34ca09b1ce82..8fad104119d8 100644
  	case RKNPU_GET_TOTAL_SRAM_SIZE:
  		if (rknpu_dev->sram_mm)
 diff --git a/drivers/rknpu/src/rknpu_mem.c b/drivers/rknpu/src/rknpu_mem.c
-index 109f46aac7e7..b9913401dd24 100644
+index b041598554ff..c88b9d396df6 100644
 --- a/drivers/rknpu/src/rknpu_mem.c
 +++ b/drivers/rknpu/src/rknpu_mem.c
 @@ -244,9 +244,7 @@
@@ -191,7 +191,7 @@ index 109f46aac7e7..b9913401dd24 100644
  			kref_get(&container_of(entry, struct rknpu_mem_buf, mem)->ref);
  			found = entry;
  			break;
-@@ -877,7 +875,7 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
+@@ -874,7 +872,7 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
  	 */
  	spin_lock(&rknpu_dev->lock);
  	list_for_each_entry(entry, &session->list, head) {
@@ -200,7 +200,7 @@ index 109f46aac7e7..b9913401dd24 100644
  			list_del(&entry->head);
  			found = entry;
  			break;
-@@ -911,11 +909,6 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
+@@ -908,11 +906,6 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
  		return -EINVAL;
  	}
  

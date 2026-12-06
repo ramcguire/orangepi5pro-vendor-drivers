@@ -12,11 +12,7 @@
 		rkvenc1 = &rkvenc1;
 	};
 
-	/*
-	 * The rkmpp-codec profile owns these cores through Rockchip's request
-	 * ABI.  Keep this binding here, rather than changing rk3588-base.dtsi:
-	 * other RK3588 boards retain their upstream V4L2 topology.
-	 */
+	/* Here, not in rk3588-base.dtsi, so other RK3588 boards keep mainline's V4L2 nodes. */
 	mpp_srv: mpp-srv {
 		compatible = "rockchip,mpp-service";
 		rockchip,taskqueue-count = <12>;
@@ -268,11 +264,7 @@
 	};
 };
 
-/*
- * The upstream V4L2 RGA2 node shares fdb80000 with the vendor multi-RGA
- * service.  Retarget that single node rather than creating a duplicate
- * unit-address node, then bind all three engines to one /dev/rga owner.
- */
+/* Mainline's RGA2 node is at multi-RGA's fdb80000: retarget it, as a second node there would clash. */
 &rga {
 	compatible = "rockchip,rga2_core0";
 	reg = <0x0 0xfdb80000 0x0 0x1000>;
@@ -281,7 +273,7 @@
 	status = "okay";
 };
 
-/* The MPP binding owns the vendor decoder windows and IOMMU instances. */
+/* Mainline's decoders: MPP's rkvdec nodes drive the same hardware. */
 &vdec0 {
 	status = "disabled";
 };
@@ -298,7 +290,7 @@
 	status = "disabled";
 };
 
-/* Keep the MPP IOMMUs enabled after disabling the competing V4L2 nodes. */
+/* The same nodes as vdec0_mmu and vdec1_mmu: on again, for MPP. */
 &rkvdec0_mmu {
 	status = "okay";
 };

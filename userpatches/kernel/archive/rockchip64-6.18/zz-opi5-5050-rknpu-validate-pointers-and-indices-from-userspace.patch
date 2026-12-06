@@ -24,8 +24,8 @@ kernel memory.
  drivers/rknpu/src/include/rknpu_mem.h |  15 ++-
  drivers/rknpu/src/rknpu_drv.c         |  12 +-
  drivers/rknpu/src/rknpu_job.c         | 168 ++++++++++++++++++++------
- drivers/rknpu/src/rknpu_mem.c         |  72 +++++++++--
- 5 files changed, 223 insertions(+), 50 deletions(-)
+ drivers/rknpu/src/rknpu_mem.c         |  71 +++++++++--
+ 5 files changed, 222 insertions(+), 50 deletions(-)
 
 diff --git a/drivers/rknpu/src/include/rknpu_job.h b/drivers/rknpu/src/include/rknpu_job.h
 index 8b9e04c3f57b..0581dc4d39b5 100644
@@ -410,7 +410,7 @@ index c8d5a80083ab..68b092d062a8 100644
  #endif
  
 diff --git a/drivers/rknpu/src/rknpu_mem.c b/drivers/rknpu/src/rknpu_mem.c
-index 677aa82bd858..109f46aac7e7 100644
+index 060da7f6fd46..b041598554ff 100644
 --- a/drivers/rknpu/src/rknpu_mem.c
 +++ b/drivers/rknpu/src/rknpu_mem.c
 @@ -258,6 +258,7 @@
@@ -484,7 +484,7 @@ index 677aa82bd858..109f46aac7e7 100644
  }
  
  static int rknpu_mem_obj_mmap(struct file *filp, struct vm_area_struct *vma)
-@@ -540,6 +576,19 @@ int rknpu_mem_create_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
+@@ -540,6 +576,18 @@ int rknpu_mem_create_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
  		return 0;
  	}
  
@@ -494,8 +494,7 @@ index 677aa82bd858..109f46aac7e7 100644
 +	 * our boards.  It placed each buffer at a cursor in the NPU's 32-bit
 +	 * IOVA space that never moved back (past 4 GB in total it overlapped
 +	 * the DMA API's own mappings), took an unbounded size, and its
-+	 * buffers weren't tracked per session.  The code below is kept
-+	 * unreachable so the file stays comparable with mack42's.
++	 * buffers weren't tracked per session.
 +	 */
 +	dev_warn_once(rknpu_dev->dev,
 +		      "mem_create: driver-allocated buffers are disabled; import a dma-buf instead\n");
@@ -504,7 +503,7 @@ index 677aa82bd858..109f46aac7e7 100644
  	buf = kzalloc(sizeof(*buf), GFP_KERNEL);
  	if (!buf)
  		return -ENOMEM;
-@@ -837,24 +886,28 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
+@@ -835,24 +883,28 @@ int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
  	spin_unlock(&rknpu_dev->lock);
  
  	if (found)
@@ -538,7 +537,7 @@ index 677aa82bd858..109f46aac7e7 100644
  		return -EINVAL;
  	}
  
-@@ -863,7 +916,7 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, unsigned long data)
+@@ -861,7 +913,7 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, unsigned long data)
  	 * mem is the first member of rknpu_mem_buf so the two pointers
  	 * are identical — no container_of offset arithmetic needed.
  	 */
@@ -547,7 +546,7 @@ index 677aa82bd858..109f46aac7e7 100644
  
  	if (buf->mem.dmabuf) {
  		/*
-@@ -909,5 +962,6 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, unsigned long data)
+@@ -907,5 +959,6 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, unsigned long data)
  					    buf->sgt.nents, DMA_FROM_DEVICE);
  	}
  

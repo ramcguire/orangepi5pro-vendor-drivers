@@ -16,14 +16,14 @@ Look up the IOMMU's device and report whether it is runtime-active. Its
 idle check is only requested through the device link, on the freezable
 pm_wq, so run it synchronously first.
 ---
- .../compat/soc/rockchip/rockchip_iommu.h      | 43 ++++++++++++++++---
- 1 file changed, 36 insertions(+), 7 deletions(-)
+ .../compat/soc/rockchip/rockchip_iommu.h      | 38 +++++++++++++++----
+ 1 file changed, 31 insertions(+), 7 deletions(-)
 
 diff --git a/drivers/rknpu/src/include/compat/soc/rockchip/rockchip_iommu.h b/drivers/rknpu/src/include/compat/soc/rockchip/rockchip_iommu.h
-index 75510929c68c..e2154d8388ae 100644
+index 75510929c68c..02b131dc4cad 100644
 --- a/drivers/rknpu/src/include/compat/soc/rockchip/rockchip_iommu.h
 +++ b/drivers/rknpu/src/include/compat/soc/rockchip/rockchip_iommu.h
-@@ -6,16 +6,45 @@
+@@ -6,16 +6,40 @@
  
  #include <linux/device.h>
  #include <linux/iommu.h>
@@ -44,11 +44,6 @@ index 75510929c68c..e2154d8388ae 100644
 + * Whether @dev's IOMMU is still runtime-active.  rknpu_power_off() waits for
 + * it to suspend before it gates the NPU's clocks: the IOMMU's runtime suspend
 + * writes every MMU bank, and the core1/core2 banks run on those clocks.
-+ *
-+ * opi5: this stub returned "@dev has an IOMMU group", which is always true,
-+ * so every power-off timed out after 20 ms, logged "iommu still enabled" and
-+ * took its power reference back.  The NPU was never clock-gated, and the
-+ * delayed power-off retried every 3 s for as long as the module was loaded.
 + *
 + * The PM_RUNTIME device link only requests the IOMMU's idle check, on the
 + * freezable pm_wq, which does not run during system suspend.  Run it here,

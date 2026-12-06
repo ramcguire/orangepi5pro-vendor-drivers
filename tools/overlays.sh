@@ -28,7 +28,6 @@ pp() {
 		-I "$dt" "$in" -o "$o"
 }
 
-# dtb <in.dts> <out.dtb> [dtc flags]
 dtb() {
 	local in=$1 o=$2
 	shift 2
