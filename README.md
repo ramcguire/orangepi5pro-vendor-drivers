@@ -47,7 +47,7 @@ reboot
 
 To undo it: `dd if=/root/bootarea.img of="$dev" bs=32k skip=1 seek=1 count=511 conv=notrunc`. For U-Boot in SPI flash, use `armbian-install`.
 
-**Userspace.** FFmpeg built with rkmpp and librga for the codecs and RGA. NPU clients need `/dev/rknpu`, `/dev/dma_heap` and `librknnrt` 2.3.2 (2.3.0 times out every job). The udev rule `60-rockchip-vendor.rules` opens MPP and RGA to `video`, and the NPU and DMA heaps to `render`; with the kernel packages, copy the release's copy to `/etc/udev/rules.d/`.
+**Userspace.** FFmpeg built with rkmpp and librga for the codecs and RGA. NPU clients need `/dev/rknpu`, `/dev/dma_heap/system` and `librknnrt` 2.3.2 (2.3.0 times out every job). The udev rule `60-rockchip-vendor.rules` opens MPP and RGA to `video`, and the NPU and the `system` DMA heaps to `render` (not CMA, which any user could exhaust); with the kernel packages, copy the release's copy to `/etc/udev/rules.d/`.
 
 ## Build
 
