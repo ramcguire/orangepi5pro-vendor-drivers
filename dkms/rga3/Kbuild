@@ -11,3 +11,6 @@ ccflags-y += -DCONFIG_ROCKCHIP_RGA_DEBUG_FS=1
 ccflags-y += -DCONFIG_ROCKCHIP_RGA_DEBUGGER=1
 
 include $(src)/Makefile
+
+# The package build, from opi5_version.c (ours).
+rga3-y += opi5_version.o

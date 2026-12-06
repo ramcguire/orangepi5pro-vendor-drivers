@@ -3,3 +3,6 @@
 CONFIG_ROCKCHIP_RKNPU := m
 
 include $(src)/Makefile
+
+# The package build, from opi5_version.c (ours).
+rknpu-y += opi5_version.o

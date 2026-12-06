@@ -8,6 +8,7 @@
 # src: the drivers' sources from our patches alone, applied to an empty tree (the Makefile
 # runs it on the board, so git and bash only). --against fails unless a patched tree gives
 # the same files and dkms/rknpu/governor.h is still the tree's.
+# Each module carries $VERSION (default: version) as opi5_version.
 #
 # version: v6.18.63-1 gives 6.18.63.1, then +<n>.g<commit>[.dirty]; untagged 0+g<commit>,
 # without git 0. $GIT_DESCRIBE stands in for git describe.
@@ -48,14 +49,15 @@ sources() {
 		fi
 	done
 	# Our copies of the kernel's governor headers: headers packages don't ship drivers/.
-	cp "$here/dkms/rknpu/governor.h" "$here/dkms/rknpu/devfreq-governor.h" "$dst/rknpu/src/include/compat/linux/"
+	install -m 644 "$here/dkms/rknpu/governor.h" "$here/dkms/rknpu/devfreq-governor.h" "$dst/rknpu/src/include/compat/linux/"
 	for dir in "$dst"/*/; do
 		rm -f "$dir/Kconfig" "$dir"/*_kunit.c
 		pkg=$(basename "$dir")
 		[[ -f $here/dkms/$pkg/Kbuild ]] || continue
 		# Ours includes the driver's, as Makefile.
 		[[ -f $dir/Makefile ]] || mv "$dir/Kbuild" "$dir/Makefile"
-		cp "$here/dkms/$pkg/Kbuild" "$dir"
+		install -m 644 "$here/dkms/$pkg/Kbuild" "$here/dkms/opi5_version.c" "$dir"
+		echo "#define OPI5_VERSION \"$pkg_version\"" > "$dir/opi5_version.h"
 	done
 }
 
@@ -69,6 +71,8 @@ src() {
 		esac
 	done
 	[[ -d $patchdir ]] || die "no $patchdir for kernel $kernel"
+	# Stamped into each module by opi5_version.c.
+	pkg_version=${VERSION:-$(version)}
 
 	for entry in "${files[@]}"; do
 		read -r pkg path to <<< "$entry"
@@ -171,7 +175,12 @@ EOF
 			if dkms build --force -m "$pkg" -v "$v" -k "$kernel" --kernelsourcedir "/usr/src/linux-headers-$kernel" \
 				> "$logs/$pkg.log" 2>&1; then
 				cp "/var/lib/dkms/$pkg/$v/$kernel/$(uname -m)/module/"*.ko* "$logs/"
-				echo "$pkg $v: ok"
+				if [[ $(modinfo -F opi5_version "$logs/${pkg//-/_}".ko*) == "$v" ]]; then
+					echo "$pkg $v: ok"
+				else
+					status=1
+					echo "$pkg $v: FAILED (no opi5_version $v in the module)"
+				fi
 			else
 				status=1
 				echo "$pkg $v: FAILED ($logs/$pkg.log)"

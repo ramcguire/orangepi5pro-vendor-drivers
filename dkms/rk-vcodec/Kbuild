@@ -12,3 +12,6 @@ ccflags-y += -DCONFIG_ROCKCHIP_MPP_RKVENC2=1
 ccflags-y += -I$(src)/include
 
 include $(src)/Makefile
+
+# The package build, from opi5_version.c (ours).
+rk_vcodec-y += opi5_version.o

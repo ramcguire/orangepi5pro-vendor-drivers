@@ -25,7 +25,7 @@ overlays := $(notdir $(basename $(dtbos)))
 all: src $(dtbos)
 
 src:
-	tools/dkms.sh src $(abspath $(OUT))/src
+	VERSION=$(VERSION) tools/dkms.sh src $(abspath $(OUT))/src
 
 $(OUT)/dtbo/%.dtbo: overlays/%.dts
 	@mkdir -p $(@D)
