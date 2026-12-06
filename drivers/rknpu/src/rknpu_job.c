@@ -313,7 +313,6 @@ static inline int rknpu_job_subcore_commit_pc(struct rknpu_job *job,
 	int task_pp_en = args->flags & RKNPU_JOB_PINGPONG ? 1 : 0;
 	int pc_data_amount_scale = rknpu_dev->config->pc_data_amount_scale;
 	int pc_task_number_bits = rknpu_dev->config->pc_task_number_bits;
-	int i = 0;
 	int submit_index = atomic_read(&job->submit_count[core_index]);
 	int max_submit_number = rknpu_dev->config->max_submit_number;
 	unsigned long flags;
@@ -324,12 +323,10 @@ static inline int rknpu_job_subcore_commit_pc(struct rknpu_job *job,
 	}
 
 	if (rknpu_dev->config->num_irqs > 1) {
-		for (i = 0; i < rknpu_dev->config->num_irqs; i++) {
-			if (i == core_index) {
-				REG_WRITE((0xe + 0x10000000 * i), 0x1004);
-				REG_WRITE((0xe + 0x10000000 * i), 0x3004);
-			}
-		}
+		_REG_WRITE(rknpu_dev->cna_base[core_index],
+			   0xe + 0x10000000 * core_index, 0x4);
+		_REG_WRITE(rknpu_dev->core_base[core_index],
+			   0xe + 0x10000000 * core_index, 0x4);
 
 		switch (job->use_core_num) {
 		case 1:

@@ -1543,6 +1543,8 @@ static int rknpu_probe(struct platform_device *pdev)
 			ret = PTR_ERR(rknpu_dev->base[i]);
 			goto err_release_iommu;
 		}
+		rknpu_dev->cna_base[i] = rknpu_dev->base[i] + 0x1000;
+		rknpu_dev->core_base[i] = rknpu_dev->base[i] + 0x3000;
 	}
 
 	if (config->bw_priority_length > 0) {

@@ -112,6 +112,9 @@ struct rknpu_subcore_data {
  */
 struct rknpu_device {
 	void __iomem *base[RKNPU_MAX_CORES];
+	/* opi5: the CNA and core windows, for the S_POINTERs */
+	void __iomem *cna_base[RKNPU_MAX_CORES];
+	void __iomem *core_base[RKNPU_MAX_CORES];
 	struct device *dev;
 #ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
 	struct device *fake_dev;
