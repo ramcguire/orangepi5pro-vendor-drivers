@@ -5,6 +5,7 @@
 #   sudo make install     # builds the package and installs it; reboot after, for the overlays
 #   sudo make uninstall
 #   make deb              # out/orangepi5pro-vendor-drivers_<version>_all.deb
+#   sudo make install RGA_DEBUG_FS=1   # keeps RGA's debugfs, which can reset a core mid-job
 #
 # The sources come from our patches alone (tools/dkms.sh src, into $(OUT)/src/); overlays/
 # is generated from dt/ and committed (mise run overlays).
@@ -25,7 +26,7 @@ overlays := $(notdir $(basename $(dtbos)))
 all: src $(dtbos)
 
 src:
-	VERSION=$(VERSION) tools/dkms.sh src $(abspath $(OUT))/src
+	VERSION=$(VERSION) RGA_DEBUG_FS=$(RGA_DEBUG_FS) tools/dkms.sh src $(abspath $(OUT))/src
 
 $(OUT)/dtbo/%.dtbo: overlays/%.dts
 	@mkdir -p $(@D)
