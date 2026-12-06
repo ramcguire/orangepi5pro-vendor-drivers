@@ -1,6 +1,6 @@
 #!/bin/sh
 # DKMS builds the drivers now, and for later kernels as their headers install. The overlays
-# go in Armbian's user_overlays.
+# go in Armbian's user_overlays, and a unit checks at boot that the modules loaded.
 set -e
 env=/boot/armbianEnv.txt
 packages="@PACKAGES@"
@@ -26,4 +26,7 @@ if [ "$1" = configure ]; then
 	if udevadm control --reload-rules 2> /dev/null; then
 		udevadm trigger --subsystem-match=mpp_class --subsystem-match=misc --subsystem-match=dma_heap || true
 	fi
+	# The boot check; and a warning now if DKMS didn't build them for the running kernel.
+	systemctl enable orangepi5pro-vendor-drivers.service 2> /dev/null || true
+	/usr/lib/orangepi5pro-vendor-drivers/check kernel "$(uname -r)"
 fi

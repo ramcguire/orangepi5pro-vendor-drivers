@@ -1,0 +1,103 @@
+#!/bin/sh
+# Whether the drivers are there, as /usr/lib/orangepi5pro-vendor-drivers/check:
+#
+#   check kernel <version>   # after a kernel or its headers install: did DKMS build them?
+#   check boot               # at boot: are they loaded, and the installed build?
+#
+# A kernel the drivers didn't build for boots without them: mainline's drivers are
+# blacklisted and the overlays disable their nodes, so the NPU, codecs and RGA are just
+# gone. kernel only warns, and never fails the install. boot logs errors, writes the
+# login message (/run/motd.d) and fails the unit.
+version=@VERSION@
+packages="@PACKAGES@"
+modules=$(echo "$packages" | tr - _)
+motd=/run/motd.d/orangepi5pro-vendor-drivers
+
+kernel() {
+	kver=$1 missing=
+	case $kver in *-rockchip64) ;; *) return 0 ;; esac
+	# Before its headers are configured, DKMS skips the kernel; their hook calls us again.
+	[ -x "/lib/modules/$kver/build/scripts/mod/modpost" ] || return 0
+	# Armbian mounts / with commit=120: a power cut soon after left the modules empty.
+	sync
+	for pkg in $packages; do
+		dkms status -m "$pkg" -v "$version" -k "$kver" 2> /dev/null | grep -q ': installed' ||
+			missing="$missing $pkg"
+	done
+	[ -n "$missing" ] || return 0
+	cat >&2 << EOF
+
+WARNING: orangepi5pro-vendor-drivers $version didn't build for $kver:$missing.
+Booting $kver leaves the board without them: no NPU, video codecs or RGA.
+Before rebooting, fix the build (/var/lib/dkms/<package>/$version/build/make.log, then
+dkms autoinstall -k $kver), or reinstall the running kernel's linux-image and linux-dtb
+versions and hold them (apt-mark hold).
+
+EOF
+}
+
+# The loaded module's opi5_version ("none" from an older build), waiting for udev to load it.
+loaded() {
+	i=0
+	while [ ! -d "/sys/module/$1" ] && [ $i -lt 30 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -d "/sys/module/$1" ] || return 0
+	cat "/sys/module/$1/parameters/opi5_version" 2> /dev/null || echo none
+}
+
+boot() {
+	kver=$(uname -r) problems=
+	for mod in $modules; do
+		disk=$(modinfo -k "$kver" -F opi5_version "$mod" 2> /dev/null)
+		file=$(modinfo -k "$kver" -n "$mod" 2> /dev/null)
+		if [ -z "$file" ]; then
+			problems="$problems
+$mod isn't built for $kver: see dkms status."
+			continue
+		elif [ -z "$disk" ]; then
+			if [ -n "$(modinfo -F vermagic "$file" 2> /dev/null)" ]; then
+				problems="$problems
+$mod: $file is an older build: apt-get install --reinstall orangepi5pro-vendor-drivers."
+			else
+				# What a power cut soon after DKMS wrote it leaves (DKMS's own copy too).
+				problems="$problems
+$mod: $file is empty or unreadable: apt-get install --reinstall orangepi5pro-vendor-drivers."
+			fi
+			continue
+		fi
+		running=$(loaded "$mod")
+		if [ -z "$running" ]; then
+			problems="$problems
+$mod $disk didn't load: see the kernel log."
+		elif [ "$disk" != "$version" ]; then
+			problems="$problems
+$mod $disk is installed for $kver, but the package is $version: run dkms autoinstall."
+		elif [ "$running" != "$disk" ]; then
+			[ "$running" != none ] || running="an older build"
+			problems="$problems
+$mod: $running is loaded, $disk installed: reboot."
+		fi
+	done
+	if [ -z "$problems" ]; then
+		rm -f "$motd"
+		echo "$packages $version loaded"
+		return 0
+	fi
+	echo "$problems" | sed '/^$/d; s/^/<3>/'
+	mkdir -p "${motd%/*}"
+	{
+		echo
+		echo "orangepi5pro-vendor-drivers (the NPU, codecs and RGA):"
+		echo "$problems" | sed '/^$/d; s/^/  /'
+		echo
+	} > "$motd"
+	return 1
+}
+
+case ${1:-} in
+kernel) kernel "${2:?kernel version}" || true ;;
+boot) boot ;;
+*) sed -n '2,5p' "$0" >&2; exit 2 ;;
+esac
