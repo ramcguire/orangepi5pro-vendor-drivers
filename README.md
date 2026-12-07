@@ -108,6 +108,7 @@ The thousands digit is the purpose.
 | `5120` | Refuse jobs without PC mode (ours) |
 | `5130` | Take an aborted job off its cores (ours) |
 | `5140` | Refuse non-blocking jobs (ours) |
+| `5150` | The NPU clock by name, not position, for mainline's nodes (ours) |
 | **6xxx: KUnit tests (ours)** | Modules only; loading one runs it and taints the kernel |
 | `6010` | `mpp_kunit`: the ABI (1010), command filter, request bounds (4010), CCU timeout (3010). With `CONFIG_KUNIT`, the functions under test are exported in `EXPORTED_FOR_KUNIT_TESTING` |
 | `6020` | `rga_kunit`: the request filter, one base address per buffer (2010), as header inlines, since `rga3.ko` won't load without RGA cores |
