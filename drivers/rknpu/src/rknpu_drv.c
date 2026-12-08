@@ -1431,6 +1431,10 @@ static int rknpu_subcore_probe(struct platform_device *pdev)
 	if (sub->num_clks < 0)
 		return dev_err_probe(dev, sub->num_clks,
 				     "failed to get clocks\n");
+	sub->rst = devm_reset_control_array_get_exclusive(dev);
+	if (IS_ERR(sub->rst))
+		return dev_err_probe(dev, PTR_ERR(sub->rst),
+				     "failed to get resets\n");
 	platform_set_drvdata(pdev, sub);
 	return devm_pm_runtime_enable(dev);
 }
@@ -1467,6 +1471,8 @@ static int rknpu_get_core(struct rknpu_device *rknpu_dev, int core,
 	if (pdev->dev.driver != dev->driver || !platform_get_drvdata(pdev))
 		return dev_err_probe(dev, -EPROBE_DEFER,
 				     "core %d isn't bound yet\n", core);
+	rknpu_dev->core_rst[core] =
+		((struct rknpu_subcore *)platform_get_drvdata(pdev))->rst;
 
 	if (!device_link_add(dev, &pdev->dev,
 			     DL_FLAG_PM_RUNTIME | DL_FLAG_AUTOREMOVE_CONSUMER))
@@ -1610,6 +1616,11 @@ static int rknpu_probe(struct platform_device *pdev)
 	rknpu_dev->config = config;
 	rknpu_dev->dev = dev;
 	if (of_device_is_compatible(dev->of_node, RKNPU_CORE_COMPATIBLE)) {
+		rknpu_dev->core_rst[0] =
+			devm_reset_control_array_get_exclusive(dev);
+		if (IS_ERR(rknpu_dev->core_rst[0]))
+			return dev_err_probe(dev, PTR_ERR(rknpu_dev->core_rst[0]),
+					     "failed to get resets\n");
 		ret = rknpu_get_cores(rknpu_dev);
 		if (ret)
 			return ret;
@@ -1636,7 +1647,7 @@ static int rknpu_probe(struct platform_device *pdev)
 	rknpu_dev->bypass_irq_handler = bypass_irq_handler;
 	rknpu_dev->bypass_soft_reset = bypass_soft_reset;
 
-	/* opi5: on mainline's nodes a reset also clears the core's IOMMU */
+	/* opi5: mainline's nodes reset per core; see rknpu_core_reset() */
 	if (!rknpu_dev->core_pdev[0])
 		rknpu_reset_get(rknpu_dev);
 

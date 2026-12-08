@@ -101,6 +101,8 @@ struct rknpu_subcore_data {
 	int64_t task_num;
 	struct rknpu_timer timer;
 	int irq; /* opi5: for rknpu_job_abort() */
+	/* opi5: a fault or timeout left the core running; no jobs until reset */
+	bool needs_reset;
 };
 
 /**
@@ -119,6 +121,8 @@ struct rknpu_device {
 	struct platform_device *core_pdev[RKNPU_MAX_CORES];
 	/* opi5: the IOMMU groups of cores 1 and 2, on core 0's domain */
 	struct iommu_group *core_group[RKNPU_MAX_CORES];
+	/* opi5: on mainline's nodes, each core's srst_a and srst_h */
+	struct reset_control *core_rst[RKNPU_MAX_CORES];
 	struct device *dev;
 #ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
 	struct device *fake_dev;
@@ -202,6 +206,7 @@ struct rknpu_device {
 struct rknpu_subcore {
 	struct clk_bulk_data *clks;
 	int num_clks;
+	struct reset_control *rst;
 };
 
 struct rknpu_session {

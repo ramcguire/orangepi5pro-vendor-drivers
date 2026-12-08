@@ -95,6 +95,53 @@ static int rknpu_reset_deassert(struct reset_control *rst)
 }
 #endif
 
+/*
+ * opi5: reset one of mainline's cores, the NPU on. The reset also clears
+ * the core's IOMMU, so move its group off the domain and back, and
+ * rk_iommu programs it again: core 0's through DMA ownership (it is on
+ * its default domain), cores 1 and 2 by detaching core 0's domain.
+ */
+static int __rknpu_core_reset(struct rknpu_device *rknpu_dev, int core)
+{
+	struct iommu_domain *domain = iommu_get_domain_for_dev(rknpu_dev->dev);
+	struct iommu_group *group;
+	int ret;
+
+	ret = reset_control_assert(rknpu_dev->core_rst[core]);
+	udelay(10);
+	if (!ret)
+		ret = reset_control_deassert(rknpu_dev->core_rst[core]);
+	udelay(10);
+	if (ret || !rknpu_dev->iommu_en)
+		goto out;
+
+	if (core == 0) {
+		group = iommu_group_get(rknpu_dev->dev);
+		ret = iommu_group_claim_dma_owner(group, rknpu_dev);
+		if (!ret)
+			iommu_group_release_dma_owner(group);
+		iommu_group_put(group);
+	} else {
+		iommu_detach_group(domain, rknpu_dev->core_group[core]);
+		ret = iommu_attach_group(domain, rknpu_dev->core_group[core]);
+	}
+out:
+	if (ret)
+		LOG_DEV_ERROR(rknpu_dev->dev, "failed to reset core %d: %d\n",
+			      core, ret);
+	return ret;
+}
+
+int rknpu_core_reset(struct rknpu_device *rknpu_dev, int core)
+{
+	int ret;
+
+	mutex_lock(&rknpu_dev->reset_lock);
+	ret = __rknpu_core_reset(rknpu_dev, core);
+	mutex_unlock(&rknpu_dev->reset_lock);
+	return ret;
+}
+
 int rknpu_soft_reset(struct rknpu_device *rknpu_dev)
 {
 #ifndef FPGA_PLATFORM
@@ -117,6 +164,15 @@ int rknpu_soft_reset(struct rknpu_device *rknpu_dev)
 	for (i = 0; i < rknpu_dev->config->num_irqs; ++i) {
 		subcore_data = &rknpu_dev->subcore_datas[i];
 		wake_up(&subcore_data->job_done_wq);
+	}
+
+	/* opi5: mainline's nodes; the default domain's detach below is a no-op */
+	if (rknpu_dev->core_rst[0]) {
+		LOG_INFO("soft reset of each core\n");
+		for (i = 0; i < rknpu_dev->config->num_irqs; ++i)
+			if (rknpu_dev->core_rst[i])
+				__rknpu_core_reset(rknpu_dev, i);
+		goto done;
 	}
 
 	LOG_INFO("soft reset, num: %d\n", rknpu_dev->num_srsts);
@@ -146,6 +202,7 @@ int rknpu_soft_reset(struct rknpu_device *rknpu_dev)
 		iommu_attach_device(domain, rknpu_dev->dev);
 	}
 
+done:
 	rknpu_dev->soft_reseting = false;
 
 	if (rknpu_dev->config->state_init != NULL)

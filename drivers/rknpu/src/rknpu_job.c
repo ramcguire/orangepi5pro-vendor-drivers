@@ -475,7 +475,8 @@ static void rknpu_job_next(struct rknpu_device *rknpu_dev, int core_index)
 
 	spin_lock_irqsave(&rknpu_dev->irq_lock, flags);
 
-	if (subcore_data->job || list_empty(&subcore_data->todo_list)) {
+	if (subcore_data->job || subcore_data->needs_reset ||
+	    list_empty(&subcore_data->todo_list)) {
 		spin_unlock_irqrestore(&rknpu_dev->irq_lock, flags);
 		return;
 	}
@@ -638,6 +639,10 @@ static void rknpu_job_abort(struct rknpu_job *job)
 				subcore_data->job = NULL;
 				subcore_data->task_num -=
 					rknpu_get_task_number(job, i);
+				/* opi5: still running it */
+				if (job->ret == -ETIMEDOUT &&
+				    rknpu_dev->core_rst[i])
+					subcore_data->needs_reset = true;
 			}
 		}
 		/*
@@ -675,12 +680,26 @@ static void rknpu_job_abort(struct rknpu_job *job)
 						       job->timestamp));
 			}
 		}
-		rknpu_soft_reset(rknpu_dev);
+		if (!rknpu_dev->core_rst[0])
+			rknpu_soft_reset(rknpu_dev);
 	} else {
 		LOG_ERROR(
 			"job abort, flags: %#x, ret: %d, elapsed time: %lldus\n",
 			job->flags, job->ret,
 			ktime_us_delta(ktime_get(), job->timestamp));
+	}
+
+	/* opi5: on mainline's nodes, reset the cores a fault or timeout left */
+	for (i = 0; i < rknpu_dev->config->num_irqs; i++) {
+		subcore_data = &rknpu_dev->subcore_datas[i];
+		if (!(job->args->core_mask & rknpu_core_mask(i)) ||
+		    !READ_ONCE(subcore_data->needs_reset))
+			continue;
+		LOG_INFO("core %d: reset\n", i);
+		rknpu_core_reset(rknpu_dev, i);
+		spin_lock_irqsave(&rknpu_dev->irq_lock, flags);
+		subcore_data->needs_reset = false;
+		spin_unlock_irqrestore(&rknpu_dev->irq_lock, flags);
 	}
 
 	/* opi5: start what queued behind it, or it waits for the next submit */
@@ -746,11 +765,17 @@ static inline irqreturn_t rknpu_irq_handler(int irq, void *data, int core_index)
 	/*
 	 * opi5: the IOMMU shares the line, and its handler runs first: it
 	 * reports and acks the fault, so the PC's status shows nothing. The
-	 * core reads on, to fault again; mask it until it powers off.
+	 * core reads on, to fault again; mask it until rknpu_job_abort()
+	 * resets it (or, without resets, it powers off).
 	 */
 	if (rknpu_dev->iommu_en && !(status & ~RKNPU_INT_IOMMU_FAULT)) {
 		REG_WRITE(0, RKNPU_OFFSET_INT_MASK);
 		REG_WRITE(RKNPU_INT_CLEAR, RKNPU_OFFSET_INT_CLEAR);
+		if (rknpu_dev->core_rst[core_index]) {
+			spin_lock_irqsave(&rknpu_dev->irq_lock, flags);
+			subcore_data->needs_reset = true;
+			spin_unlock_irqrestore(&rknpu_dev->irq_lock, flags);
+		}
 		LOG_ERROR("core %d: IOMMU fault, failing the job\n", core_index);
 		rknpu_job_done(job, -EFAULT, core_index);
 		return IRQ_HANDLED;
