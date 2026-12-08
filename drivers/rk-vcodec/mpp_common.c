@@ -1823,13 +1823,14 @@ mpp_task_attach_fd(struct mpp_task *task, int fd)
 	u32 mem_num = ARRAY_SIZE(task->mem_regions);
 	bool found = false;
 
-	if (fd <= 0 || !dma || !mpp)
-		return ERR_PTR(-EINVAL);
-
-	if (task->mem_count > mem_num) {
+	/* opi5: the region at mem_count is written below; was '>'. */
+	if (task->mem_count >= mem_num) {
 		mpp_err("mem_count %d must less than %d\n", task->mem_count, mem_num);
 		return ERR_PTR(-ENOMEM);
 	}
+
+	if (fd <= 0 || !dma || !mpp)
+		return ERR_PTR(-EINVAL);
 
 	/* find fd whether had import */
 	list_for_each_entry_safe_reverse(loop, n, &task->mem_region_list, reg_link) {
