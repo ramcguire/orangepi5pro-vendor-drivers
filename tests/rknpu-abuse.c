@@ -1,6 +1,7 @@
 /* Bad requests the 5050 and 5110-5140 NPU hardening patches must refuse without touching memory.
  * Build with tests/Makefile, then run on the board as root: ./rknpu-abuse
- * Never run it against a driver without 5050: case 2 dereferences a wild pointer there. */
+ * Never run it against a driver without 5050: case 2 dereferences a wild pointer there.
+ * Case 22 needs 5170; without it, it fails after the job's timeout. */
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/dma-heap.h>
@@ -8,7 +9,9 @@
 #include <linux/types.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -23,6 +26,10 @@ struct submit {
 	__u64 task_obj_addr; __u32 domain, reserved; __u64 task_base_addr; __s64 elapsed;
 	__u32 core_mask; __s32 fence_fd; struct subcore subcore_task[5];
 };
+struct task {
+	__u32 flags, op_idx, enable_mask, int_mask, int_clear, int_status, regcfg_amount, regcfg_offset;
+	__u64 regcmd_addr;
+} __attribute__((packed));
 #define MAGIC 'r'
 #define ACTION _IOWR(MAGIC, 0x00, struct action)
 #define JOB_PC 1
@@ -75,9 +82,10 @@ int main(void)
 	struct submit submit = { .flags = JOB_PC, .task_obj_addr = WILD, .task_number = 1, .core_mask = 1,
 				 .subcore_task = { { 0, 1 } } };
 	struct action renice = { SET_PROC_NICE, (__u32)-20 }, reset = { ACT_RESET, 0 };
+	struct task *task;
 	__u64 obj;
 	pid_t pid;
-	int status;
+	int status, core;
 
 	if (npu < 0 || other < 0) {
 		perror("/dev/rknpu");
@@ -153,6 +161,39 @@ int main(void)
 	expect("20 SUBMIT without PC mode (was freed while queued)", ioctl(npu, SUBMIT, &submit), EINVAL);
 	submit.flags = JOB_PC | JOB_NONBLOCK;
 	expect("21 SUBMIT non-blocking (raced its timeout)", ioctl(npu, SUBMIT, &submit), EINVAL);
+	close(buf_fd);
+
+	/* The PC fetches its register commands from an unmapped address: the IOMMU fault fails the
+	 * job, not the timeout. Each core then waits for the NPU to power off (3 s idle). */
+	submit.task_obj_addr = import(npu, &buf_fd);
+	task = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, buf_fd, 0);
+	if (task == MAP_FAILED) {
+		perror("mmap");
+		return 2;
+	}
+	*task = (struct task){ .int_mask = 0x300, .int_clear = 0x1ffff, .regcfg_amount = 64,
+			       .regcmd_addr = 0x1000 };
+	munmap(task, 4096);
+	sync.obj_addr = submit.task_obj_addr;
+	ioctl(npu, SYNC, &sync);
+	submit.flags = JOB_PC;
+	submit.timeout = 2000;
+	for (core = 0; core < 3; core++) {
+		struct timespec t0, t1;
+		char what[64];
+		long ms;
+
+		submit.core_mask = 1 << core;
+		submit.subcore_task[core] = (struct subcore){ 0, 1 };
+		snprintf(what, sizeof(what), "22 SUBMIT on core %d, an unmapped address", core);
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		expect(what, ioctl(npu, SUBMIT, &submit), EFAULT);
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+		printf("%s %s: %ld ms (want < 1000)\n", ms < 1000 ? "PASS" : "FAIL", what, ms);
+		failures += ms >= 1000;
+		sleep(4);
+	}
 	close(buf_fd);
 	close(other);
 	close(npu);

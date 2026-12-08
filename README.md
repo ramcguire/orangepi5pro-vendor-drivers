@@ -110,6 +110,7 @@ The thousands digit is the purpose.
 | `5140` | Refuse non-blocking jobs (ours) |
 | `5150` | The NPU clock by name, not position, for mainline's nodes (ours) |
 | `5160` | The CNA and core `S_POINTER`s through their own windows, for mainline's nodes (ours) |
+| `5170` | Binds mainline's three NPU core nodes beside the vendor node, starting their clock at 800 MHz; an IOMMU fault fails the job at once (ours) |
 | **6xxx: KUnit tests (ours)** | Modules only; loading one runs it and taints the kernel |
 | `6010` | `mpp_kunit`: the ABI (1010), command filter, request bounds (4010), CCU timeout (3010). With `CONFIG_KUNIT`, the functions under test are exported in `EXPORTED_FOR_KUNIT_TESTING` |
 | `6020` | `rga_kunit`: the request filter, one base address per buffer (2010), as header inlines, since `rga3.ko` won't load without RGA cores |
