@@ -1,7 +1,8 @@
 /* Bad requests the 5050 and 5110-5140 NPU hardening patches must refuse without touching memory.
  * Build with tests/Makefile, then run on the board as root: ./rknpu-abuse
  * Never run it against a driver without 5050: case 2 dereferences a wild pointer there.
- * Case 22 needs 5170; without it, it fails after the job's timeout. */
+ * Case 22 needs 5170, and cases 23-25 5180 on mainline's nodes; without them, they fail after
+ * the job's timeout. */
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/dma-heap.h>
@@ -44,6 +45,7 @@ struct task {
 #define WILD 0xffff800012345678ULL
 
 static int failures;
+static __u64 last_dma; /* the last import's IOVA */
 
 static void expect(const char *what, int ret, int want_errno)
 {
@@ -70,7 +72,22 @@ static __u64 import(int npu, int *buf_fd)
 	create.handle = alloc.fd;
 	create.size = 4096;
 	expect("import a 4 KiB dma-buf", ioctl(npu, CREATE, &create), 0);
+	last_dma = create.dma_addr;
 	return create.obj_addr;
+}
+
+/* A blocking submit that must fail with want_errno within max_ms. */
+static void timed(int npu, struct submit *submit, const char *what, int want_errno, long max_ms)
+{
+	struct timespec t0, t1;
+	long ms;
+
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	expect(what, ioctl(npu, SUBMIT, submit), want_errno);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+	printf("%s %s: %ld ms (want < %ld)\n", ms < max_ms ? "PASS" : "FAIL", what, ms, max_ms);
+	failures += ms >= max_ms;
 }
 
 int main(void)
@@ -163,36 +180,43 @@ int main(void)
 	expect("21 SUBMIT non-blocking (raced its timeout)", ioctl(npu, SUBMIT, &submit), EINVAL);
 	close(buf_fd);
 
-	/* The PC fetches its register commands from an unmapped address: the IOMMU fault fails the
-	 * job, not the timeout. Each core then waits for the NPU to power off (3 s idle). */
+	/* Task 0 fetches its register commands from an unmapped address: the IOMMU fault fails the
+	 * job, not the timeout. Task 1 fetches zeros from this buffer and never raises its interrupt.
+	 * After each, task 0 again at once: the reset must have left the core's IOMMU translating,
+	 * or the fetch fails untranslated and the job times out. */
 	submit.task_obj_addr = import(npu, &buf_fd);
 	task = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, buf_fd, 0);
 	if (task == MAP_FAILED) {
 		perror("mmap");
 		return 2;
 	}
-	*task = (struct task){ .int_mask = 0x300, .int_clear = 0x1ffff, .regcfg_amount = 64,
-			       .regcmd_addr = 0x1000 };
+	task[0] = (struct task){ .int_mask = 0x300, .int_clear = 0x1ffff, .regcfg_amount = 64,
+				 .regcmd_addr = 0x1000 };
+	task[1] = task[0];
+	task[1].regcmd_addr = last_dma + 2048;
 	munmap(task, 4096);
 	sync.obj_addr = submit.task_obj_addr;
 	ioctl(npu, SYNC, &sync);
 	submit.flags = JOB_PC;
-	submit.timeout = 2000;
 	for (core = 0; core < 3; core++) {
-		struct timespec t0, t1;
 		char what[64];
-		long ms;
 
 		submit.core_mask = 1 << core;
+		submit.timeout = 2000;
 		submit.subcore_task[core] = (struct subcore){ 0, 1 };
 		snprintf(what, sizeof(what), "22 SUBMIT on core %d, an unmapped address", core);
-		clock_gettime(CLOCK_MONOTONIC, &t0);
-		expect(what, ioctl(npu, SUBMIT, &submit), EFAULT);
-		clock_gettime(CLOCK_MONOTONIC, &t1);
-		ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
-		printf("%s %s: %ld ms (want < 1000)\n", ms < 1000 ? "PASS" : "FAIL", what, ms);
-		failures += ms >= 1000;
-		sleep(4);
+		timed(npu, &submit, what, EFAULT, 1000);
+		snprintf(what, sizeof(what), "23 SUBMIT on core %d again, after its reset", core);
+		timed(npu, &submit, what, EFAULT, 1000);
+
+		submit.timeout = 500;
+		submit.subcore_task[core] = (struct subcore){ 1, 1 };
+		snprintf(what, sizeof(what), "24 SUBMIT on core %d, a job that never ends", core);
+		timed(npu, &submit, what, ETIMEDOUT, 1500);
+		submit.timeout = 2000;
+		submit.subcore_task[core] = (struct subcore){ 0, 1 };
+		snprintf(what, sizeof(what), "25 SUBMIT on core %d, an unmapped address after it", core);
+		timed(npu, &submit, what, EFAULT, 1000);
 	}
 	close(buf_fd);
 	close(other);
