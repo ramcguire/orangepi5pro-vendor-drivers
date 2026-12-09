@@ -12,21 +12,23 @@ with literal values rather than the driver's macros:
   BUTT - 1 and nothing else, for every command below 0x1000 and some above.
 - mpp_check_req: in range, below the base, at and past the end, straddling
   the end (cut to what fits) and offset + size wrapping a u32 (4010).
+  A full task refuses another buffer before looking up its fd
+  (mpp_task_attach_fd, 4060).
 - rkvdec2_ccu_timeout: the thresholds at the 1080p and 4K boundaries and
   8K, 0x59fffff from 4K (3010).
 
 mpp_check_cmd_v1 and rkvdec2_ccu_get_timeout_threshold are static unless
-CONFIG_KUNIT is on; then they and mpp_check_req are exported in the
-EXPORTED_FOR_KUNIT_TESTING namespace.
+CONFIG_KUNIT is on; then they, mpp_check_req and mpp_task_attach_fd are
+exported in the EXPORTED_FOR_KUNIT_TESTING namespace.
 ---
  drivers/media/platform/rockchip/mpp/Kconfig   |  11 +
  drivers/media/platform/rockchip/mpp/Makefile  |   1 +
- .../media/platform/rockchip/mpp/mpp_common.c  |   5 +-
+ .../media/platform/rockchip/mpp/mpp_common.c  |   6 +-
  .../media/platform/rockchip/mpp/mpp_common.h  |   4 +
- .../media/platform/rockchip/mpp/mpp_kunit.c   | 234 ++++++++++++++++++
+ .../media/platform/rockchip/mpp/mpp_kunit.c   | 249 ++++++++++++++++++
  .../platform/rockchip/mpp/mpp_rkvdec2_link.c  |   4 +-
  .../platform/rockchip/mpp/mpp_rkvdec2_link.h  |   5 +
- 7 files changed, 262 insertions(+), 2 deletions(-)
+ 7 files changed, 278 insertions(+), 2 deletions(-)
  create mode 100644 drivers/media/platform/rockchip/mpp/mpp_kunit.c
 
 diff --git a/drivers/media/platform/rockchip/mpp/Kconfig b/drivers/media/platform/rockchip/mpp/Kconfig
@@ -59,7 +61,7 @@ index 3daf18d1399d..a900466b899c 100644
  obj-$(CONFIG_ROCKCHIP_MPP_SERVICE) += rk_vcodec.o
 +obj-$(CONFIG_ROCKCHIP_MPP_KUNIT_TEST) += mpp_kunit.o
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_common.c b/drivers/media/platform/rockchip/mpp/mpp_common.c
-index 1b5499d8da59..ed537f793a1d 100644
+index 2b8cd4e648e1..dfbec7f0826d 100644
 --- a/drivers/media/platform/rockchip/mpp/mpp_common.c
 +++ b/drivers/media/platform/rockchip/mpp/mpp_common.c
 @@ -30,6 +30,7 @@
@@ -87,7 +89,15 @@ index 1b5499d8da59..ed537f793a1d 100644
  
  static inline int mpp_msg_is_last(struct mpp_request *req)
  {
-@@ -1975,6 +1977,7 @@ int mpp_check_req(struct mpp_request *req, int base,
+@@ -1865,6 +1867,7 @@ mpp_task_attach_fd(struct mpp_task *task, int fd)
+ 
+ 	return mem_region;
+ }
++EXPORT_SYMBOL_IF_KUNIT(mpp_task_attach_fd);
+ 
+ int mpp_translate_reg_address(struct mpp_session *session,
+ 			      struct mpp_task *task, int fmt,
+@@ -1976,6 +1979,7 @@ int mpp_check_req(struct mpp_request *req, int base,
  
  	return 0;
  }
@@ -112,10 +122,10 @@ index 4d3b257b6a2a..0a7e0e49fe7f 100644
  int mpp_query_reg_offset_info(struct reg_offset_info *off_inf,
 diff --git a/drivers/media/platform/rockchip/mpp/mpp_kunit.c b/drivers/media/platform/rockchip/mpp/mpp_kunit.c
 new file mode 100644
-index 000000000000..325299419eb8
+index 000000000000..de9ae35fe836
 --- /dev/null
 +++ b/drivers/media/platform/rockchip/mpp/mpp_kunit.c
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,249 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * KUnit tests for the MPP service (rk_vcodec): the userspace request ABI, the ioctl
@@ -296,9 +306,24 @@ index 000000000000..325299419eb8
 +	KUNIT_EXPECT_EQ(test, mpp_check_req(&req, 0x100, -1, 0, 0), -EINVAL);
 +}
 +
++/* A full task refuses another buffer before looking at the fd (4060). */
++static void mpp_attach_fd_full(struct kunit *test)
++{
++	struct mpp_session *session = kunit_kzalloc(test, sizeof(*session), GFP_KERNEL);
++	struct mpp_task *task = kunit_kzalloc(test, sizeof(*task), GFP_KERNEL);
++
++	KUNIT_ASSERT_NOT_NULL(test, session);
++	KUNIT_ASSERT_NOT_NULL(test, task);
++	task->session = session;
++	task->mem_count = ARRAY_SIZE(task->mem_regions);
++	KUNIT_EXPECT_EQ(test, PTR_ERR(mpp_task_attach_fd(task, 1)), -ENOMEM);
++	KUNIT_EXPECT_EQ(test, task->mem_count, (u32)ARRAY_SIZE(task->mem_regions));
++}
++
 +static struct kunit_case mpp_check_req_test_cases[] = {
 +	KUNIT_CASE_PARAM(mpp_check_req_bounds, mpp_check_req_gen_params),
 +	KUNIT_CASE(mpp_check_req_window),
++	KUNIT_CASE(mpp_attach_fd_full),
 +	{}
 +};
 +

@@ -93,6 +93,7 @@ The thousands digit is the purpose.
 | `4030` | MPP: procfs read-only |
 | `4040` | MPP: bound register translation |
 | `4050` | RKVENC2: refuse wrapping register ranges |
+| `4060` | MPP: bound a task's buffers at the array size |
 | **5xxx: NPU** (`rknpu.ko`) | |
 | `5010` | [w568w/rknpu-module](https://github.com/w568w/rknpu-module) at `a8792fe6b633`, unchanged |
 | `5020` | [mack42/OrangePi5Pro](https://github.com/mack42/OrangePi5Pro)'s mainline port at `6798f7e8af4e`: memory ioctls, devfreq, multi-core, `/dev/rknpu` |
@@ -112,7 +113,7 @@ The thousands digit is the purpose.
 | `5160` | The CNA and core `S_POINTER`s through their own windows, for mainline's nodes (ours) |
 | `5170` | Binds mainline's three NPU core nodes beside the vendor node, starting their clock at 800 MHz; an IOMMU fault fails the job at once (ours) |
 | **6xxx: KUnit tests (ours)** | Modules only; loading one runs it and taints the kernel |
-| `6010` | `mpp_kunit`: the ABI (1010), command filter, request bounds (4010), CCU timeout (3010). With `CONFIG_KUNIT`, the functions under test are exported in `EXPORTED_FOR_KUNIT_TESTING` |
+| `6010` | `mpp_kunit`: the ABI (1010), command filter, request bounds (4010), a full task (4060), CCU timeout (3010). With `CONFIG_KUNIT`, the functions under test are exported in `EXPORTED_FOR_KUNIT_TESTING` |
 | `6020` | `rga_kunit`: the request filter, one base address per buffer (2010), as header inlines, since `rga3.ko` won't load without RGA cores |
 
 **Device tree.** `dt/rk3588s-orangepi-5-pro.dts` is Armbian's file plus two `#include`s; `check` fails if it drifts from Armbian's.
@@ -134,12 +135,13 @@ With them, Ethernet came up on 14 of 14 boots, against 15 of 32 without. Armbian
 
 ## Hardening
 
-`4010`, `4020`, `4040`, `4050`, `5050` and `5110`-`5140` are ours, from reading the vendor code. Without them, any process with the devices (`video` and `render` with the udev rule, or a container) could corrupt kernel memory. All pass the abuse tests (`tests/`; each file's header says how to run it). If other userspace hits a check, the kernel log names it.
+`4010`, `4020`, `4040`-`4060`, `5050` and `5110`-`5140` are ours, from reading the vendor code. Without them, any process with the devices (`video` and `render` with the udev rule, or a container) could corrupt kernel memory. All pass the abuse tests (`tests/`; each file's header says how to run it). If other userspace hits a check, the kernel log names it.
 
 - **`4010`, MPP:** bounds checks done in `int` (a 2 GB offset passed), unchecked register-table and RCB indices, rkvenc2 array overruns, any fd accepted as a session.
 - **`4020`, RGA:** physical addresses mapped as given, a kernel pointer taken from userspace, and global request ids and buffer handles, so one client could cancel or free another's.
 - **`4040`, MPP:** register indices from `MPP_CMD_INIT_TRANS_TABLE` and the decoder format from a user register used unchecked, so the driver wrote IOVAs up to 256 KiB past a task.
 - **`4050`, RKVENC2:** a register range wrapping 32 bits read registers into a 92-byte buffer until the MMIO mapping ended.
+- **`4060`, MPP:** the 81st buffer of a task written past its 80-entry array, into the task.
 - **`5050`, NPU:** userspace addresses used as kernel pointers, unchecked task indices. Buffers are now the caller's own and reference-counted.
 - **`5110`, NPU:** kernel addresses handed out as buffer handles, a renice to -20 without `CAP_SYS_NICE`, and resets, bandwidth changes and counter clears from any client under the others' jobs. The last are now ignored without `CAP_SYS_ADMIN`, though a job with a zero timeout still makes the driver reset the NPU.
 - **`5120`, NPU:** a job submitted without PC mode, freed while still queued, then run by the driver.
