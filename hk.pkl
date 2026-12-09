@@ -2,6 +2,14 @@
 amends "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Config.pkl"
 import "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Builtins.pkl"
 
+// Patches mustn't make sources executable (files copied in from Windows come out 755).
+// sh: on Windows hk runs steps in cmd.
+local patch_modes = new Step {
+  glob = List("userpatches/**/*.patch")
+  check = "sh tools/patch-modes.sh --check {{files}}"
+  fix = "sh tools/patch-modes.sh {{files}}"
+}
+
 steps {
   ["shellcheck"] = Builtins.shellcheck
   ["actionlint"] = Builtins.actionlint
@@ -13,10 +21,19 @@ steps {
     // Patches are byte-exact; overlays/ is generated.
     exclude = List("userpatches/**/*.patch", "overlays/**")
   }
+  ["patch_modes"] = patch_modes
 }
 
-// Conventional Commits (https://www.conventionalcommits.org): <type>(<scope>)!: <description>.
 hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    // Only a hook's own steps have their fixes staged.
+    steps {
+      ["patch_modes"] = patch_modes
+    }
+  }
+  // Conventional Commits (https://www.conventionalcommits.org): <type>(<scope>)!: <description>.
   ["commit-msg"] {
     steps {
       ["conventional_commit"] = Builtins.check_conventional_commit
