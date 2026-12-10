@@ -275,6 +275,8 @@ static const struct dev_pm_opp_data rknpu_rk3588_fallback_opps[] = {
 	{ .freq = 1000000000, .u_volt = 950000 },
 };
 
+#define RKNPU_START_FREQ 800000000UL
+
 int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
 {
 	struct device *dev = rknpu_dev->dev;
@@ -315,7 +317,7 @@ int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
 		int i;
 
 		if (!of_device_is_compatible(dev->of_node,
-					     "rockchip,rk3588-rknpu")) {
+					     "rockchip,rk3588-rknn-core")) {
 			LOG_DEV_ERROR(dev, "failed to add OPP table: %d\n",
 				      ret);
 			return ret;
@@ -333,6 +335,26 @@ int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
 					     "skipping OPP %lu Hz: %d\n",
 					     data.freq, ret);
 		}
+	}
+
+	/*
+	 * opi5: the governor keeps the probe rate. Mainline's nodes probe at
+	 * 200 MHz, outside the table: start them at 800 MHz, as the vendor
+	 * node runs. The NPU is on here.
+	 */
+	opp = dev_pm_opp_find_freq_exact(dev, clk_get_rate(rknpu_dev->clk_npu),
+					 true);
+	if (IS_ERR(opp)) {
+		ret = dev_pm_opp_set_rate(dev, RKNPU_START_FREQ);
+		if (ret) {
+			LOG_DEV_ERROR(dev, "failed to set rknpu freq %lu: %d\n",
+				      RKNPU_START_FREQ, ret);
+			return ret;
+		}
+		rknpu_dev->rate_applied = true;
+		rknpu_dev->applied_freq = RKNPU_START_FREQ;
+	} else {
+		dev_pm_opp_put(opp);
 	}
 
 	rknpu_dev->current_freq = clk_get_rate(rknpu_dev->clk_npu);

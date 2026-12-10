@@ -115,6 +115,10 @@ struct rknpu_device {
 	/* opi5: the CNA and core windows, for the S_POINTERs */
 	void __iomem *cna_base[RKNPU_MAX_CORES];
 	void __iomem *core_base[RKNPU_MAX_CORES];
+	/* opi5: on mainline's nodes, each core's device; [0] is dev's */
+	struct platform_device *core_pdev[RKNPU_MAX_CORES];
+	/* opi5: the IOMMU groups of cores 1 and 2, on core 0's domain */
+	struct iommu_group *core_group[RKNPU_MAX_CORES];
 	struct device *dev;
 #ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
 	struct device *fake_dev;
@@ -192,6 +196,12 @@ struct rknpu_device {
 	struct iommu_domain *iommu_domains[RKNPU_MAX_IOMMU_DOMAIN_NUM];
 	struct sg_table *cache_sgt[RKNPU_CACHE_SG_TABLE_NUM];
 	atomic_t iommu_domain_refcount;
+};
+
+/* opi5: cores 1 and 2 on mainline's nodes; runtime PM switches their clocks */
+struct rknpu_subcore {
+	struct clk_bulk_data *clks;
+	int num_clks;
 };
 
 struct rknpu_session {

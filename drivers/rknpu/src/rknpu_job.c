@@ -25,6 +25,9 @@
 #define REG_READ(offset) _REG_READ(rknpu_core_base, offset)
 #define REG_WRITE(value, offset) _REG_WRITE(rknpu_core_base, value, offset)
 
+/* opi5: the core's IOMMU interrupt reaches the GIC only while unmasked here */
+#define RKNPU_INT_IOMMU_FAULT BIT(16)
+
 static int rknpu_wait_core_index(int core_mask)
 {
 	int index = 0;
@@ -285,6 +288,10 @@ static inline int rknpu_job_wait(struct rknpu_job *job)
 	if (!(job->flags & RKNPU_JOB_DONE))
 		return -EINVAL;
 
+	/* opi5: -EFAULT after an IOMMU fault */
+	if (job->ret)
+		return job->ret;
+
 	args->task_counter = args->task_number;
 	args->hw_elapse_time = job->hw_elapse_time;
 
@@ -382,7 +389,9 @@ static inline int rknpu_job_subcore_commit_pc(struct rknpu_job *job,
 			  1,
 		  RKNPU_OFFSET_PC_DATA_AMOUNT);
 
-	REG_WRITE(last_task->int_mask, RKNPU_OFFSET_INT_MASK);
+	REG_WRITE(last_task->int_mask |
+			  (rknpu_dev->iommu_en ? RKNPU_INT_IOMMU_FAULT : 0),
+		  RKNPU_OFFSET_INT_MASK);
 
 	REG_WRITE(first_task->int_mask, RKNPU_OFFSET_INT_CLEAR);
 
@@ -504,9 +513,12 @@ static void rknpu_job_done(struct rknpu_job *job, int ret, int core_index)
 		return;
 	}
 
-	if (atomic_inc_return(&job->submit_count[core_index]) <
-	    (rknpu_get_task_number(job, core_index) + max_submit_number - 1) /
-		    max_submit_number) {
+	/* opi5: a failed core fails the job, whichever core finishes last */
+	if (ret)
+		job->ret = ret;
+	else if (atomic_inc_return(&job->submit_count[core_index]) <
+		 (rknpu_get_task_number(job, core_index) + max_submit_number -
+		  1) / max_submit_number) {
 		rknpu_job_subcore_commit(job, core_index);
 		return;
 	}
@@ -529,7 +541,6 @@ static void rknpu_job_done(struct rknpu_job *job, int ret, int core_index)
 		rknpu_iommu_domain_put(rknpu_dev);
 
 		job->flags |= RKNPU_JOB_DONE;
-		job->ret = ret;
 
 		if (job->fence)
 			dma_fence_signal(job->fence);
@@ -731,6 +742,19 @@ static inline irqreturn_t rknpu_irq_handler(int irq, void *data, int core_index)
 	status = REG_READ(RKNPU_OFFSET_INT_STATUS);
 
 	job->int_status[core_index] = status;
+
+	/*
+	 * opi5: the IOMMU shares the line, and its handler runs first: it
+	 * reports and acks the fault, so the PC's status shows nothing. The
+	 * core reads on, to fault again; mask it until it powers off.
+	 */
+	if (rknpu_dev->iommu_en && !(status & ~RKNPU_INT_IOMMU_FAULT)) {
+		REG_WRITE(0, RKNPU_OFFSET_INT_MASK);
+		REG_WRITE(RKNPU_INT_CLEAR, RKNPU_OFFSET_INT_CLEAR);
+		LOG_ERROR("core %d: IOMMU fault, failing the job\n", core_index);
+		rknpu_job_done(job, -EFAULT, core_index);
+		return IRQ_HANDLED;
+	}
 
 	if (rknpu_fuzz_status(status) != job->int_mask[core_index]) {
 		LOG_ERROR(

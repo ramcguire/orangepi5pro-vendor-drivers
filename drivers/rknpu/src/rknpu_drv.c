@@ -61,6 +61,9 @@
 #include "rknpu_mem.h"
 #endif
 
+/* opi5: mainline's per-core nodes */
+#define RKNPU_CORE_COMPATIBLE "rockchip,rk3588-rknn-core"
+
 #define POWER_DOWN_FREQ 200000000
 #define NPU_MMU_DISABLED_POLL_PERIOD_US 1000
 #define NPU_MMU_DISABLED_POLL_TIMEOUT_US 20000
@@ -320,7 +323,7 @@ static const struct of_device_id rknpu_of_match[] = {
 		.data = &rk356x_rknpu_config,
 	},
 	{
-		.compatible = "rockchip,rk3588-rknpu",
+		.compatible = RKNPU_CORE_COMPATIBLE,
 		.data = &rk3588_rknpu_config,
 	},
 	{
@@ -1265,7 +1268,17 @@ static int rknpu_register_irq(struct platform_device *pdev,
 #else
 	/* there are irq names in dts */
 	for (i = 0; i < config->num_irqs; i++) {
-		irq = platform_get_irq_byname(pdev, config->irqs[i].name);
+		/* opi5: on mainline's nodes, each core's own IRQ */
+		if (rknpu_dev->core_pdev[0]) {
+			if (!rknpu_dev->core_pdev[i])
+				continue;
+			irq = platform_get_irq(rknpu_dev->core_pdev[i], 0);
+			if (irq < 0)
+				return irq;
+		} else {
+			irq = platform_get_irq_byname(pdev,
+						      config->irqs[i].name);
+		}
 		if (irq < 0) {
 			irq = platform_get_irq(pdev, i);
 			if (irq < 0) {
@@ -1276,7 +1289,11 @@ static int rknpu_register_irq(struct platform_device *pdev,
 		}
 
 		ret = devm_request_irq(dev, irq, config->irqs[i].irq_hdl,
-				       IRQF_SHARED, dev_name(dev), rknpu_dev);
+				       IRQF_SHARED,
+				       rknpu_dev->core_pdev[i] ?
+					       dev_name(&rknpu_dev->core_pdev[i]->dev) :
+					       dev_name(dev),
+				       rknpu_dev);
 		if (ret < 0) {
 			LOG_DEV_ERROR(dev, "request %s failed: %d\n",
 				      config->irqs[i].name, ret);
@@ -1386,6 +1403,158 @@ static int rknpu_get_invalid_core_mask(struct device *dev)
 	return (int)invalid_core_mask;
 }
 
+/*
+ * opi5: mainline's nodes, one per core. Core 0's binds as the NPU once the
+ * others have; they are its runtime PM suppliers, and their IOMMUs share
+ * its domain.
+ */
+static bool rknpu_is_subcore(struct device *dev)
+{
+	struct device_node *np;
+
+	if (!of_device_is_compatible(dev->of_node, RKNPU_CORE_COMPATIBLE))
+		return false;
+	np = of_find_compatible_node(NULL, NULL, RKNPU_CORE_COMPATIBLE);
+	of_node_put(np);
+	return np != dev->of_node;
+}
+
+static int rknpu_subcore_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct rknpu_subcore *sub;
+
+	sub = devm_kzalloc(dev, sizeof(*sub), GFP_KERNEL);
+	if (!sub)
+		return -ENOMEM;
+	sub->num_clks = devm_clk_bulk_get_all(dev, &sub->clks);
+	if (sub->num_clks < 0)
+		return dev_err_probe(dev, sub->num_clks,
+				     "failed to get clocks\n");
+	platform_set_drvdata(pdev, sub);
+	return devm_pm_runtime_enable(dev);
+}
+
+static void rknpu_put_cores(void *data)
+{
+	struct rknpu_device *rknpu_dev = data;
+	struct iommu_domain *domain = iommu_get_domain_for_dev(rknpu_dev->dev);
+	int i;
+
+	for (i = 1; i < RKNPU_MAX_CORES; i++) {
+		if (rknpu_dev->core_group[i]) {
+			iommu_detach_group(domain, rknpu_dev->core_group[i]);
+			iommu_group_put(rknpu_dev->core_group[i]);
+		}
+		if (rknpu_dev->core_pdev[i])
+			platform_device_put(rknpu_dev->core_pdev[i]);
+	}
+}
+
+static int rknpu_get_core(struct rknpu_device *rknpu_dev, int core,
+			  struct device_node *np)
+{
+	struct device *dev = rknpu_dev->dev;
+	struct iommu_domain *domain = iommu_get_domain_for_dev(dev);
+	struct platform_device *pdev;
+	struct iommu_group *group;
+	int ret;
+
+	pdev = of_find_device_by_node(np);
+	if (!pdev)
+		return -EPROBE_DEFER;
+	rknpu_dev->core_pdev[core] = pdev;
+	if (pdev->dev.driver != dev->driver || !platform_get_drvdata(pdev))
+		return dev_err_probe(dev, -EPROBE_DEFER,
+				     "core %d isn't bound yet\n", core);
+
+	if (!device_link_add(dev, &pdev->dev,
+			     DL_FLAG_PM_RUNTIME | DL_FLAG_AUTOREMOVE_CONSUMER))
+		return -EINVAL;
+
+	group = iommu_group_get(&pdev->dev);
+	if (!domain || !group) {
+		iommu_group_put(group);
+		return -ENODEV;
+	}
+	ret = iommu_attach_group(domain, group);
+	if (ret) {
+		iommu_group_put(group);
+		return dev_err_probe(dev, ret,
+				     "core %d: failed to attach the domain\n",
+				     core);
+	}
+	rknpu_dev->core_group[core] = group;
+	return 0;
+}
+
+static int rknpu_get_cores(struct rknpu_device *rknpu_dev)
+{
+	struct device_node *np;
+	int next = 0, core, ret;
+
+	ret = devm_add_action(rknpu_dev->dev, rknpu_put_cores, rknpu_dev);
+	if (ret)
+		return ret;
+
+	rknpu_dev->core_pdev[0] = to_platform_device(rknpu_dev->dev);
+	rknpu_dev->core_mask = RKNPU_CORE0_MASK;
+	for_each_compatible_node(np, NULL, RKNPU_CORE_COMPATIBLE) {
+		core = next++;
+		/* the first is dev's own */
+		if (core == 0 || !of_device_is_available(np))
+			continue;
+		if (core >= rknpu_dev->config->num_irqs) {
+			of_node_put(np);
+			break;
+		}
+		ret = rknpu_get_core(rknpu_dev, core, np);
+		if (ret) {
+			of_node_put(np);
+			return ret;
+		}
+		rknpu_dev->core_mask |= BIT(core);
+	}
+	return 0;
+}
+
+static void __iomem *rknpu_map_window(struct rknpu_device *rknpu_dev,
+				      int core, const char *name)
+{
+	struct resource *res = platform_get_resource_byname(
+		rknpu_dev->core_pdev[core], IORESOURCE_MEM, name);
+
+	if (!res)
+		return IOMEM_ERR_PTR(-ENXIO);
+	return devm_ioremap_resource(rknpu_dev->dev, res);
+}
+
+static int rknpu_map_core(struct rknpu_device *rknpu_dev, int core)
+{
+	if (!rknpu_dev->core_pdev[core])
+		return 0;
+	rknpu_dev->base[core] = rknpu_map_window(rknpu_dev, core, "pc");
+	if (IS_ERR(rknpu_dev->base[core]))
+		return PTR_ERR(rknpu_dev->base[core]);
+	rknpu_dev->cna_base[core] = rknpu_map_window(rknpu_dev, core, "cna");
+	if (IS_ERR(rknpu_dev->cna_base[core]))
+		return PTR_ERR(rknpu_dev->cna_base[core]);
+	rknpu_dev->core_base[core] = rknpu_map_window(rknpu_dev, core, "core");
+	return PTR_ERR_OR_ZERO(rknpu_dev->core_base[core]);
+}
+
+/* opi5: vendor DTs' supply names, then mainline's */
+static struct regulator *rknpu_get_supply(struct device *dev,
+					  const char *name,
+					  const char *fallback)
+{
+	struct regulator *reg = devm_regulator_get_optional(dev, name);
+
+	if (PTR_ERR(reg) == -ENODEV)
+		reg = devm_regulator_get_optional(dev, fallback);
+	return reg;
+}
+
 static const char *const rknpu_clk_npu_names[] = { "npu", "clk_npu" };
 
 static int rknpu_probe(struct platform_device *pdev)
@@ -1402,6 +1571,9 @@ static int rknpu_probe(struct platform_device *pdev)
 		LOG_DEV_ERROR(dev, "rknpu device-tree data is missing!\n");
 		return -ENODEV;
 	}
+
+	if (rknpu_is_subcore(dev))
+		return rknpu_subcore_probe(pdev);
 
 	match = of_match_device(rknpu_of_match, dev);
 	if (!match) {
@@ -1436,8 +1608,14 @@ static int rknpu_probe(struct platform_device *pdev)
 	}
 
 	rknpu_dev->config = config;
-	rknpu_dev->core_mask = config->core_mask;
 	rknpu_dev->dev = dev;
+	if (of_device_is_compatible(dev->of_node, RKNPU_CORE_COMPATIBLE)) {
+		ret = rknpu_get_cores(rknpu_dev);
+		if (ret)
+			return ret;
+	} else {
+		rknpu_dev->core_mask = config->core_mask;
+	}
 	dev_set_drvdata(dev, rknpu_dev);
 
 	rknpu_dev->iommu_en = rknpu_is_iommu_enable(dev);
@@ -1458,7 +1636,9 @@ static int rknpu_probe(struct platform_device *pdev)
 	rknpu_dev->bypass_irq_handler = bypass_irq_handler;
 	rknpu_dev->bypass_soft_reset = bypass_soft_reset;
 
-	rknpu_reset_get(rknpu_dev);
+	/* opi5: on mainline's nodes a reset also clears the core's IOMMU */
+	if (!rknpu_dev->core_pdev[0])
+		rknpu_reset_get(rknpu_dev);
 
 	rknpu_dev->num_clks = devm_clk_bulk_get_all(dev, &rknpu_dev->clks);
 	if (rknpu_dev->num_clks < 1) {
@@ -1485,7 +1665,7 @@ static int rknpu_probe(struct platform_device *pdev)
 	}
 
 #ifndef FPGA_PLATFORM
-	rknpu_dev->vdd = devm_regulator_get_optional(dev, "rknpu");
+	rknpu_dev->vdd = rknpu_get_supply(dev, "rknpu", "npu");
 	if (IS_ERR(rknpu_dev->vdd)) {
 		if (PTR_ERR(rknpu_dev->vdd) != -ENODEV) {
 			ret = PTR_ERR(rknpu_dev->vdd);
@@ -1498,7 +1678,7 @@ static int rknpu_probe(struct platform_device *pdev)
 		rknpu_dev->vdd = NULL;
 	}
 
-	rknpu_dev->mem = devm_regulator_get_optional(dev, "mem");
+	rknpu_dev->mem = rknpu_get_supply(dev, "mem", "sram");
 	if (IS_ERR(rknpu_dev->mem)) {
 		if (PTR_ERR(rknpu_dev->mem) != -ENODEV) {
 			ret = PTR_ERR(rknpu_dev->mem);
@@ -1522,6 +1702,16 @@ static int rknpu_probe(struct platform_device *pdev)
 		INIT_LIST_HEAD(&rknpu_dev->subcore_datas[i].todo_list);
 		init_waitqueue_head(&rknpu_dev->subcore_datas[i].job_done_wq);
 		rknpu_dev->subcore_datas[i].task_num = 0;
+		/* opi5: on mainline's nodes, each core's windows by name */
+		if (rknpu_dev->core_pdev[0]) {
+			ret = rknpu_map_core(rknpu_dev, i);
+			if (ret) {
+				LOG_DEV_ERROR(dev, "failed to map core %d: %d\n",
+					      i, ret);
+				goto err_release_iommu;
+			}
+			continue;
+		}
 		res = platform_get_resource(pdev, IORESOURCE_MEM, i);
 		if (!res) {
 			LOG_DEV_ERROR(
@@ -1725,6 +1915,9 @@ static void rknpu_remove(struct platform_device *pdev)
 	struct rknpu_device *rknpu_dev = platform_get_drvdata(pdev);
 	int i = 0;
 
+	if (rknpu_is_subcore(&pdev->dev))
+		return;
+
 	cancel_delayed_work_sync(&rknpu_dev->power_off_work);
 	destroy_workqueue(rknpu_dev->power_off_wq);
 
@@ -1789,6 +1982,9 @@ static int rknpu_suspend(struct device *dev)
 	struct rknpu_device *rknpu_dev = dev_get_drvdata(dev);
 	int ret;
 
+	if (rknpu_is_subcore(dev))
+		return pm_runtime_force_suspend(dev);
+
 	ret = rknpu_power_get(rknpu_dev);
 	if (ret)
 		return ret;
@@ -1818,6 +2014,9 @@ static int rknpu_resume(struct device *dev)
 {
 	struct rknpu_device *rknpu_dev = dev_get_drvdata(dev);
 
+	if (rknpu_is_subcore(dev))
+		return pm_runtime_force_resume(dev);
+
 	/* opi5: genpd powered the domains back on in resume_noirq;
 	 * the hold from rknpu_suspend() keeps them on. */
 	rknpu_devfreq_lock(rknpu_dev);
@@ -1831,11 +2030,21 @@ static int rknpu_resume(struct device *dev)
 
 static int rknpu_runtime_suspend(struct device *dev)
 {
+	struct rknpu_subcore *sub = dev_get_drvdata(dev);
+
+	if (rknpu_is_subcore(dev)) {
+		clk_bulk_disable_unprepare(sub->num_clks, sub->clks);
+		return 0;
+	}
 	return rknpu_devfreq_runtime_suspend(dev);
 }
 
 static int rknpu_runtime_resume(struct device *dev)
 {
+	struct rknpu_subcore *sub = dev_get_drvdata(dev);
+
+	if (rknpu_is_subcore(dev))
+		return clk_bulk_prepare_enable(sub->num_clks, sub->clks);
 	return rknpu_devfreq_runtime_resume(dev);
 }
 
@@ -1856,6 +2065,8 @@ static struct platform_driver rknpu_driver = {
 #endif
 		.of_match_table = of_match_ptr(rknpu_of_match),
 	},
+	/* opi5: cores 1 and 2 of mainline's nodes use core 0's IOMMU domain */
+	.driver_managed_dma = true,
 };
 
 static int rknpu_init(void)
