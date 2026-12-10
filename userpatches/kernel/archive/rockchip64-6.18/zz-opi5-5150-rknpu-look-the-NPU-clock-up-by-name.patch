@@ -14,10 +14,10 @@ OPP core the same.
  4 files changed, 31 insertions(+), 22 deletions(-)
 
 diff --git a/drivers/rknpu/src/include/rknpu_drv.h b/drivers/rknpu/src/include/rknpu_drv.h
-index 414f0abd233e..89f09a0e7123 100644
+index fa0bf45a8b0c..237e324a967e 100644
 --- a/drivers/rknpu/src/include/rknpu_drv.h
 +++ b/drivers/rknpu/src/include/rknpu_drv.h
-@@ -140,6 +140,9 @@ struct rknpu_device {
+@@ -138,6 +138,9 @@ struct rknpu_device {
  	int num_srsts;
  	struct clk_bulk_data *clks;
  	int num_clks;
@@ -135,10 +135,10 @@ index 57d2041ce3da..37adcfb45d44 100644
  	if (rknpu_dev->vdd)
  		rknpu_dev->current_volt = regulator_get_voltage(rknpu_dev->vdd);
 diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
-index 1547f1d15292..f68ad7d9ea5b 100644
+index c3b8a3316e84..6f06f0ce0b3e 100644
 --- a/drivers/rknpu/src/rknpu_drv.c
 +++ b/drivers/rknpu/src/rknpu_drv.c
-@@ -468,7 +468,7 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
+@@ -467,7 +467,7 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
  		break;
  	case RKNPU_GET_FREQ:
  #ifndef FPGA_PLATFORM
@@ -147,7 +147,7 @@ index 1547f1d15292..f68ad7d9ea5b 100644
  #endif
  		ret = 0;
  		break;
-@@ -1470,6 +1470,8 @@ static int rknpu_get_invalid_core_mask(struct device *dev)
+@@ -1386,6 +1386,8 @@ static int rknpu_get_invalid_core_mask(struct device *dev)
  	return (int)invalid_core_mask;
  }
  
@@ -156,11 +156,11 @@ index 1547f1d15292..f68ad7d9ea5b 100644
  static int rknpu_probe(struct platform_device *pdev)
  {
  	struct resource *res = NULL;
-@@ -1551,6 +1553,21 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1467,6 +1469,21 @@ static int rknpu_probe(struct platform_device *pdev)
  #endif
  	}
  
-+	/* opi5: "npu" on mainline's nodes, "clk_npu" on the vendor node. */
++	/* opi5: "npu" on mainline's nodes, "clk_npu" in vendor DTs. */
 +	for (i = 0; i < ARRAY_SIZE(rknpu_clk_npu_names); i++) {
 +		rknpu_dev->clk_npu = devm_clk_get(dev, rknpu_clk_npu_names[i]);
 +		/* Only a missing name falls back, not a deferral. */

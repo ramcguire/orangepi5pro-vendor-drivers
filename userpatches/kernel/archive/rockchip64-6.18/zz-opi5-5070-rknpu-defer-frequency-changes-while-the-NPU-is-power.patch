@@ -36,10 +36,10 @@ index 34caf4d77e9e..717a5effca91 100644
  {
  	return 0;
 diff --git a/drivers/rknpu/src/include/rknpu_drv.h b/drivers/rknpu/src/include/rknpu_drv.h
-index ec4ae3b5c7a0..1b708b358205 100644
+index cec10fd2a270..540175ee9b8f 100644
 --- a/drivers/rknpu/src/include/rknpu_drv.h
 +++ b/drivers/rknpu/src/include/rknpu_drv.h
-@@ -150,6 +150,9 @@ struct rknpu_device {
+@@ -148,6 +148,9 @@ struct rknpu_device {
  	struct rockchip_opp_info opp_info;
  	unsigned long current_freq;
  	unsigned long current_volt;
@@ -101,7 +101,7 @@ index b07d84ef7e1e..dbc0dcbf1146 100644
  				      struct devfreq_dev_status *stat)
  {
 diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
-index bb3355fedc35..185049525399 100644
+index 8c3744d5bcdd..efc92dd26433 100644
 --- a/drivers/rknpu/src/rknpu_drv.c
 +++ b/drivers/rknpu/src/rknpu_drv.c
 @@ -1072,6 +1072,9 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)

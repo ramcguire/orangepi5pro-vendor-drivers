@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: opi5 <noreply@example.invalid>
-Date: Mon, 7 Dec 2026 00:00:00 +0000
+Date: Thu, 10 Dec 2026 02:01:18 +0000
 Subject: [PATCH] rknpu: bind mainline's NPU core nodes
 
 Core 0's node binds as the NPU once cores 1 and 2 have: they are its
@@ -8,15 +8,18 @@ runtime PM suppliers, and their IOMMUs share its domain. Each job also
 unmasks the IOMMU interrupt, so a fault fails the job. The nodes' clock
 starts at 200 MHz, outside the OPP table, so it is set to 800 MHz, the
 vendor node's rate.
+
+The RK3588 vendor compatible is no longer matched: its merged node, with
+one IOMMU over the three cores' banks, needed power workarounds.
 ---
  drivers/rknpu/src/include/rknpu_drv.h |  10 ++
- drivers/rknpu/src/rknpu_devfreq.c     |  26 ++-
- drivers/rknpu/src/rknpu_drv.c         | 227 +++++++++++++++++++++++++-
+ drivers/rknpu/src/rknpu_devfreq.c     |  24 ++-
+ drivers/rknpu/src/rknpu_drv.c         | 225 +++++++++++++++++++++++++-
  drivers/rknpu/src/rknpu_job.c         |  34 +++-
- 4 files changed, 285 insertions(+), 12 deletions(-)
+ 4 files changed, 280 insertions(+), 13 deletions(-)
 
 diff --git a/drivers/rknpu/src/include/rknpu_drv.h b/drivers/rknpu/src/include/rknpu_drv.h
-index b34eafa60229..33ffefaee788 100644
+index 01284f99288d..3f7d480e953e 100644
 --- a/drivers/rknpu/src/include/rknpu_drv.h
 +++ b/drivers/rknpu/src/include/rknpu_drv.h
 @@ -115,6 +115,10 @@ struct rknpu_device {
@@ -30,7 +33,7 @@ index b34eafa60229..33ffefaee788 100644
  	struct device *dev;
  #ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
  	struct device *fake_dev;
-@@ -201,6 +205,12 @@ struct rknpu_device {
+@@ -194,6 +198,12 @@ struct rknpu_device {
  	atomic_t iommu_domain_refcount;
  };
  
@@ -44,7 +47,7 @@ index b34eafa60229..33ffefaee788 100644
  	struct rknpu_device *rknpu_dev;
  	struct list_head list;
 diff --git a/drivers/rknpu/src/rknpu_devfreq.c b/drivers/rknpu/src/rknpu_devfreq.c
-index 37adcfb45d44..be87ee59348c 100644
+index 37adcfb45d44..e8a116e24353 100644
 --- a/drivers/rknpu/src/rknpu_devfreq.c
 +++ b/drivers/rknpu/src/rknpu_devfreq.c
 @@ -275,6 +275,8 @@ static const struct dev_pm_opp_data rknpu_rk3588_fallback_opps[] = {
@@ -56,18 +59,16 @@ index 37adcfb45d44..be87ee59348c 100644
  int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
  {
  	struct device *dev = rknpu_dev->dev;
-@@ -315,7 +317,9 @@ int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
+@@ -315,7 +317,7 @@ int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
  		int i;
  
  		if (!of_device_is_compatible(dev->of_node,
 -					     "rockchip,rk3588-rknpu")) {
-+					     "rockchip,rk3588-rknpu") &&
-+		    !of_device_is_compatible(dev->of_node,
 +					     "rockchip,rk3588-rknn-core")) {
  			LOG_DEV_ERROR(dev, "failed to add OPP table: %d\n",
  				      ret);
  			return ret;
-@@ -335,6 +339,26 @@ int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
+@@ -335,6 +337,26 @@ int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
  		}
  	}
  
@@ -95,7 +96,7 @@ index 37adcfb45d44..be87ee59348c 100644
  
  	opp = devfreq_recommended_opp(dev, &rknpu_dev->current_freq, 0);
 diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
-index 957fec43e12f..da2a1b09214b 100644
+index 73be2cd81e96..d8da8c337888 100644
 --- a/drivers/rknpu/src/rknpu_drv.c
 +++ b/drivers/rknpu/src/rknpu_drv.c
 @@ -61,6 +61,9 @@
@@ -108,18 +109,16 @@ index 957fec43e12f..da2a1b09214b 100644
  #define POWER_DOWN_FREQ 200000000
  #define NPU_MMU_DISABLED_POLL_PERIOD_US 1000
  #define NPU_MMU_DISABLED_POLL_TIMEOUT_US 20000
-@@ -323,6 +326,10 @@ static const struct of_device_id rknpu_of_match[] = {
- 		.compatible = "rockchip,rk3588-rknpu",
+@@ -320,7 +323,7 @@ static const struct of_device_id rknpu_of_match[] = {
+ 		.data = &rk356x_rknpu_config,
+ 	},
+ 	{
+-		.compatible = "rockchip,rk3588-rknpu",
++		.compatible = RKNPU_CORE_COMPATIBLE,
  		.data = &rk3588_rknpu_config,
  	},
-+	{
-+		.compatible = RKNPU_CORE_COMPATIBLE,
-+		.data = &rk3588_rknpu_config,
-+	},
  	{
- 		.compatible = "rockchip,rv1106-rknpu",
- 		.data = &rv1106_rknpu_config,
-@@ -1268,7 +1275,17 @@ static int rknpu_register_irq(struct platform_device *pdev,
+@@ -1265,7 +1268,17 @@ static int rknpu_register_irq(struct platform_device *pdev,
  #else
  	/* there are irq names in dts */
  	for (i = 0; i < config->num_irqs; i++) {
@@ -138,7 +137,7 @@ index 957fec43e12f..da2a1b09214b 100644
  		if (irq < 0) {
  			irq = platform_get_irq(pdev, i);
  			if (irq < 0) {
-@@ -1279,7 +1296,11 @@ static int rknpu_register_irq(struct platform_device *pdev,
+@@ -1276,7 +1289,11 @@ static int rknpu_register_irq(struct platform_device *pdev,
  		}
  
  		ret = devm_request_irq(dev, irq, config->irqs[i].irq_hdl,
@@ -151,7 +150,7 @@ index 957fec43e12f..da2a1b09214b 100644
  		if (ret < 0) {
  			LOG_DEV_ERROR(dev, "request %s failed: %d\n",
  				      config->irqs[i].name, ret);
-@@ -1470,6 +1491,158 @@ static int rknpu_get_invalid_core_mask(struct device *dev)
+@@ -1386,6 +1403,158 @@ static int rknpu_get_invalid_core_mask(struct device *dev)
  	return (int)invalid_core_mask;
  }
  
@@ -295,7 +294,7 @@ index 957fec43e12f..da2a1b09214b 100644
 +	return PTR_ERR_OR_ZERO(rknpu_dev->core_base[core]);
 +}
 +
-+/* opi5: the vendor node's supply names, then mainline's */
++/* opi5: vendor DTs' supply names, then mainline's */
 +static struct regulator *rknpu_get_supply(struct device *dev,
 +					  const char *name,
 +					  const char *fallback)
@@ -310,7 +309,7 @@ index 957fec43e12f..da2a1b09214b 100644
  static const char *const rknpu_clk_npu_names[] = { "npu", "clk_npu" };
  
  static int rknpu_probe(struct platform_device *pdev)
-@@ -1487,6 +1660,9 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1403,6 +1572,9 @@ static int rknpu_probe(struct platform_device *pdev)
  		return -ENODEV;
  	}
  
@@ -320,23 +319,23 @@ index 957fec43e12f..da2a1b09214b 100644
  	match = of_match_device(rknpu_of_match, dev);
  	if (!match) {
  		LOG_DEV_ERROR(dev, "rknpu device-tree entry is missing!\n");
-@@ -1520,8 +1696,14 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1436,8 +1608,14 @@ static int rknpu_probe(struct platform_device *pdev)
  	}
  
  	rknpu_dev->config = config;
--	rknpu_dev->core_mask = rknpu_effective_core_mask(dev, config);
+-	rknpu_dev->core_mask = config->core_mask;
  	rknpu_dev->dev = dev;
 +	if (of_device_is_compatible(dev->of_node, RKNPU_CORE_COMPATIBLE)) {
 +		ret = rknpu_get_cores(rknpu_dev);
 +		if (ret)
 +			return ret;
 +	} else {
-+		rknpu_dev->core_mask = rknpu_effective_core_mask(dev, config);
++		rknpu_dev->core_mask = config->core_mask;
 +	}
  	dev_set_drvdata(dev, rknpu_dev);
  
  	rknpu_dev->iommu_en = rknpu_is_iommu_enable(dev);
-@@ -1542,7 +1724,9 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1458,7 +1636,9 @@ static int rknpu_probe(struct platform_device *pdev)
  	rknpu_dev->bypass_irq_handler = bypass_irq_handler;
  	rknpu_dev->bypass_soft_reset = bypass_soft_reset;
  
@@ -347,7 +346,7 @@ index 957fec43e12f..da2a1b09214b 100644
  
  	rknpu_dev->num_clks = devm_clk_bulk_get_all(dev, &rknpu_dev->clks);
  	if (rknpu_dev->num_clks < 1) {
-@@ -1569,7 +1753,7 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1485,7 +1665,7 @@ static int rknpu_probe(struct platform_device *pdev)
  	}
  
  #ifndef FPGA_PLATFORM
@@ -356,7 +355,7 @@ index 957fec43e12f..da2a1b09214b 100644
  	if (IS_ERR(rknpu_dev->vdd)) {
  		if (PTR_ERR(rknpu_dev->vdd) != -ENODEV) {
  			ret = PTR_ERR(rknpu_dev->vdd);
-@@ -1582,7 +1766,7 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1498,7 +1678,7 @@ static int rknpu_probe(struct platform_device *pdev)
  		rknpu_dev->vdd = NULL;
  	}
  
@@ -365,7 +364,7 @@ index 957fec43e12f..da2a1b09214b 100644
  	if (IS_ERR(rknpu_dev->mem)) {
  		if (PTR_ERR(rknpu_dev->mem) != -ENODEV) {
  			ret = PTR_ERR(rknpu_dev->mem);
-@@ -1606,6 +1790,16 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1522,6 +1702,16 @@ static int rknpu_probe(struct platform_device *pdev)
  		INIT_LIST_HEAD(&rknpu_dev->subcore_datas[i].todo_list);
  		init_waitqueue_head(&rknpu_dev->subcore_datas[i].job_done_wq);
  		rknpu_dev->subcore_datas[i].task_num = 0;
@@ -382,7 +381,7 @@ index 957fec43e12f..da2a1b09214b 100644
  		res = platform_get_resource(pdev, IORESOURCE_MEM, i);
  		if (!res) {
  			LOG_DEV_ERROR(
-@@ -1839,6 +2033,9 @@ static void rknpu_remove(struct platform_device *pdev)
+@@ -1725,6 +1915,9 @@ static void rknpu_remove(struct platform_device *pdev)
  	struct rknpu_device *rknpu_dev = platform_get_drvdata(pdev);
  	int i = 0;
  
@@ -392,7 +391,7 @@ index 957fec43e12f..da2a1b09214b 100644
  	cancel_delayed_work_sync(&rknpu_dev->power_off_work);
  	destroy_workqueue(rknpu_dev->power_off_wq);
  
-@@ -1904,6 +2101,9 @@ static int rknpu_suspend(struct device *dev)
+@@ -1789,6 +1982,9 @@ static int rknpu_suspend(struct device *dev)
  	struct rknpu_device *rknpu_dev = dev_get_drvdata(dev);
  	int ret;
  
@@ -402,7 +401,7 @@ index 957fec43e12f..da2a1b09214b 100644
  	ret = rknpu_power_get(rknpu_dev);
  	if (ret)
  		return ret;
-@@ -1933,6 +2133,9 @@ static int rknpu_resume(struct device *dev)
+@@ -1818,6 +2014,9 @@ static int rknpu_resume(struct device *dev)
  {
  	struct rknpu_device *rknpu_dev = dev_get_drvdata(dev);
  
@@ -412,7 +411,7 @@ index 957fec43e12f..da2a1b09214b 100644
  	/* opi5: genpd powered the domains back on in resume_noirq;
  	 * the hold from rknpu_suspend() keeps them on. */
  	rknpu_devfreq_lock(rknpu_dev);
-@@ -1946,11 +2149,21 @@ static int rknpu_resume(struct device *dev)
+@@ -1831,11 +2030,21 @@ static int rknpu_resume(struct device *dev)
  
  static int rknpu_runtime_suspend(struct device *dev)
  {
@@ -434,7 +433,7 @@ index 957fec43e12f..da2a1b09214b 100644
  	return rknpu_devfreq_runtime_resume(dev);
  }
  
-@@ -1974,6 +2187,8 @@ static struct platform_driver rknpu_driver = {
+@@ -1856,6 +2065,8 @@ static struct platform_driver rknpu_driver = {
  #endif
  		.of_match_table = of_match_ptr(rknpu_of_match),
  	},
@@ -442,7 +441,7 @@ index 957fec43e12f..da2a1b09214b 100644
 +	.driver_managed_dma = true,
  };
  
- /*
+ static int rknpu_init(void)
 diff --git a/drivers/rknpu/src/rknpu_job.c b/drivers/rknpu/src/rknpu_job.c
 index 3e3a863c6e7f..77a02a0e9a68 100644
 --- a/drivers/rknpu/src/rknpu_job.c

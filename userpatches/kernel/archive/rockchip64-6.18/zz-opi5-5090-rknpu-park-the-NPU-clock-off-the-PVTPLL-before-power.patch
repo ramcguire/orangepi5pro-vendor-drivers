@@ -44,10 +44,10 @@ index 717a5effca91..a99e9d55669c 100644
  {
  	return 0;
 diff --git a/drivers/rknpu/src/include/rknpu_drv.h b/drivers/rknpu/src/include/rknpu_drv.h
-index 1b708b358205..0538d3331827 100644
+index 540175ee9b8f..0ba6cf7f5eee 100644
 --- a/drivers/rknpu/src/include/rknpu_drv.h
 +++ b/drivers/rknpu/src/include/rknpu_drv.h
-@@ -153,6 +153,10 @@ struct rknpu_device {
+@@ -151,6 +151,10 @@ struct rknpu_device {
  	/* opi5: under devfreq_lock; see npu_devfreq_target() */
  	bool powered;
  	bool freq_pending;
@@ -141,10 +141,10 @@ index dbc0dcbf1146..57d2041ce3da 100644
  				      struct devfreq_dev_status *stat)
  {
 diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
-index b2b324b56ad0..34ca09b1ce82 100644
+index efc92dd26433..b36be7556c9f 100644
 --- a/drivers/rknpu/src/rknpu_drv.c
 +++ b/drivers/rknpu/src/rknpu_drv.c
-@@ -1075,6 +1075,7 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)
+@@ -1074,6 +1074,7 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)
  #ifndef FPGA_PLATFORM
  	/* opi5: see npu_devfreq_target() */
  	rknpu_dev->powered = true;
@@ -152,7 +152,7 @@ index b2b324b56ad0..34ca09b1ce82 100644
  	rknpu_devfreq_apply_pending(rknpu_dev);
  	rknpu_devfreq_unlock(rknpu_dev);
  #endif
-@@ -1116,6 +1117,14 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
+@@ -1115,6 +1116,14 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
  	/* opi5: from here devfreq only records the rate; see
  	 * npu_devfreq_target() */
  	rknpu_dev->powered = false;
@@ -167,7 +167,7 @@ index b2b324b56ad0..34ca09b1ce82 100644
  #endif
  
  	pm_runtime_put_sync(dev);
-@@ -1138,6 +1147,7 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
+@@ -1137,6 +1146,7 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
  			LOG_DEV_ERROR(dev, "iommu still enabled\n");
  			pm_runtime_get_sync(dev);
  			rknpu_dev->powered = true;
@@ -175,7 +175,7 @@ index b2b324b56ad0..34ca09b1ce82 100644
  			rknpu_devfreq_unlock(rknpu_dev);
  			return ret;
  		}
-@@ -1844,8 +1854,20 @@ static int rknpu_suspend(struct device *dev)
+@@ -1729,8 +1739,20 @@ static int rknpu_suspend(struct device *dev)
  	if (ret)
  		return ret;
  
@@ -196,7 +196,7 @@ index b2b324b56ad0..34ca09b1ce82 100644
  		rknpu_power_put(rknpu_dev);
  		return ret;
  	}
-@@ -1857,6 +1879,11 @@ static int rknpu_resume(struct device *dev)
+@@ -1742,6 +1764,11 @@ static int rknpu_resume(struct device *dev)
  {
  	struct rknpu_device *rknpu_dev = dev_get_drvdata(dev);
  

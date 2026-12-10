@@ -16,7 +16,7 @@ and comes back, and rk_iommu programs it again.
  5 files changed, 104 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/rknpu/src/include/rknpu_drv.h b/drivers/rknpu/src/include/rknpu_drv.h
-index 33ffefaee788..5c194cbb6fc7 100644
+index 3f7d480e953e..0c1c724264a8 100644
 --- a/drivers/rknpu/src/include/rknpu_drv.h
 +++ b/drivers/rknpu/src/include/rknpu_drv.h
 @@ -101,6 +101,8 @@ struct rknpu_subcore_data {
@@ -37,7 +37,7 @@ index 33ffefaee788..5c194cbb6fc7 100644
  	struct device *dev;
  #ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
  	struct device *fake_dev;
-@@ -209,6 +213,7 @@ struct rknpu_device {
+@@ -202,6 +206,7 @@ struct rknpu_device {
  struct rknpu_subcore {
  	struct clk_bulk_data *clks;
  	int num_clks;
@@ -57,10 +57,10 @@ index 5e30948715da..31862bf49fca 100644
 +
  #endif
 diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
-index da2a1b09214b..a71cbe18ffbf 100644
+index d8da8c337888..05e7208cecf0 100644
 --- a/drivers/rknpu/src/rknpu_drv.c
 +++ b/drivers/rknpu/src/rknpu_drv.c
-@@ -1519,6 +1519,10 @@ static int rknpu_subcore_probe(struct platform_device *pdev)
+@@ -1431,6 +1431,10 @@ static int rknpu_subcore_probe(struct platform_device *pdev)
  	if (sub->num_clks < 0)
  		return dev_err_probe(dev, sub->num_clks,
  				     "failed to get clocks\n");
@@ -71,7 +71,7 @@ index da2a1b09214b..a71cbe18ffbf 100644
  	platform_set_drvdata(pdev, sub);
  	return devm_pm_runtime_enable(dev);
  }
-@@ -1555,6 +1559,8 @@ static int rknpu_get_core(struct rknpu_device *rknpu_dev, int core,
+@@ -1467,6 +1471,8 @@ static int rknpu_get_core(struct rknpu_device *rknpu_dev, int core,
  	if (pdev->dev.driver != dev->driver || !platform_get_drvdata(pdev))
  		return dev_err_probe(dev, -EPROBE_DEFER,
  				     "core %d isn't bound yet\n", core);
@@ -80,7 +80,7 @@ index da2a1b09214b..a71cbe18ffbf 100644
  
  	if (!device_link_add(dev, &pdev->dev,
  			     DL_FLAG_PM_RUNTIME | DL_FLAG_AUTOREMOVE_CONSUMER))
-@@ -1698,6 +1704,11 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1610,6 +1616,11 @@ static int rknpu_probe(struct platform_device *pdev)
  	rknpu_dev->config = config;
  	rknpu_dev->dev = dev;
  	if (of_device_is_compatible(dev->of_node, RKNPU_CORE_COMPATIBLE)) {
@@ -92,7 +92,7 @@ index da2a1b09214b..a71cbe18ffbf 100644
  		ret = rknpu_get_cores(rknpu_dev);
  		if (ret)
  			return ret;
-@@ -1724,7 +1735,7 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1636,7 +1647,7 @@ static int rknpu_probe(struct platform_device *pdev)
  	rknpu_dev->bypass_irq_handler = bypass_irq_handler;
  	rknpu_dev->bypass_soft_reset = bypass_soft_reset;
  

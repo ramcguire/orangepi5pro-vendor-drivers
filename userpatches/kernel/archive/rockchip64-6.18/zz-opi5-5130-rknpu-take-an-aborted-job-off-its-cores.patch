@@ -19,7 +19,7 @@ gone leaves it to the abort.
  3 files changed, 40 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/rknpu/src/include/rknpu_drv.h b/drivers/rknpu/src/include/rknpu_drv.h
-index 2770c0bbe0fc..414f0abd233e 100644
+index d0e5d4685899..fa0bf45a8b0c 100644
 --- a/drivers/rknpu/src/include/rknpu_drv.h
 +++ b/drivers/rknpu/src/include/rknpu_drv.h
 @@ -100,6 +100,7 @@ struct rknpu_subcore_data {
@@ -31,10 +31,10 @@ index 2770c0bbe0fc..414f0abd233e 100644
  
  /**
 diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
-index 8fad104119d8..1547f1d15292 100644
+index 53cad6f198fb..c3b8a3316e84 100644
 --- a/drivers/rknpu/src/rknpu_drv.c
 +++ b/drivers/rknpu/src/rknpu_drv.c
-@@ -1285,6 +1285,7 @@ static int rknpu_register_irq(struct platform_device *pdev,
+@@ -1282,6 +1282,7 @@ static int rknpu_register_irq(struct platform_device *pdev,
  				      config->irqs[i].name, ret);
  			return ret;
  		}

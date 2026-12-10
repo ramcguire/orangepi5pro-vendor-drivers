@@ -12,10 +12,10 @@ off from the delayed work instead.
  1 file changed, 6 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
-index f6129778bc8f..bb3355fedc35 100644
+index ee27e0b062fc..8c3744d5bcdd 100644
 --- a/drivers/rknpu/src/rknpu_drv.c
 +++ b/drivers/rknpu/src/rknpu_drv.c
-@@ -1700,8 +1700,12 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1595,8 +1595,12 @@ static int rknpu_probe(struct platform_device *pdev)
  	if (rknpu_dev->iommu_en)
  		rknpu_iommu_init_domain(rknpu_dev);
  

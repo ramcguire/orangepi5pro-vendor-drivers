@@ -11,7 +11,7 @@ Mainline's nodes map these apart from the PC registers.
  3 files changed, 9 insertions(+), 7 deletions(-)
 
 diff --git a/drivers/rknpu/src/include/rknpu_drv.h b/drivers/rknpu/src/include/rknpu_drv.h
-index 89f09a0e7123..b34eafa60229 100644
+index 237e324a967e..01284f99288d 100644
 --- a/drivers/rknpu/src/include/rknpu_drv.h
 +++ b/drivers/rknpu/src/include/rknpu_drv.h
 @@ -112,6 +112,9 @@ struct rknpu_subcore_data {
@@ -25,10 +25,10 @@ index 89f09a0e7123..b34eafa60229 100644
  #ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
  	struct device *fake_dev;
 diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
-index f68ad7d9ea5b..957fec43e12f 100644
+index 6f06f0ce0b3e..73be2cd81e96 100644
 --- a/drivers/rknpu/src/rknpu_drv.c
 +++ b/drivers/rknpu/src/rknpu_drv.c
-@@ -1627,6 +1627,8 @@ static int rknpu_probe(struct platform_device *pdev)
+@@ -1543,6 +1543,8 @@ static int rknpu_probe(struct platform_device *pdev)
  			ret = PTR_ERR(rknpu_dev->base[i]);
  			goto err_release_iommu;
  		}

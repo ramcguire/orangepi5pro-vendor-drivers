@@ -25,10 +25,10 @@ them. A job with a zero timeout still makes the driver reset the NPU.
  4 files changed, 51 insertions(+), 20 deletions(-)
 
 diff --git a/drivers/rknpu/src/include/rknpu_drv.h b/drivers/rknpu/src/include/rknpu_drv.h
-index 0538d3331827..2770c0bbe0fc 100644
+index 0ba6cf7f5eee..d0e5d4685899 100644
 --- a/drivers/rknpu/src/include/rknpu_drv.h
 +++ b/drivers/rknpu/src/include/rknpu_drv.h
-@@ -197,6 +197,8 @@ struct rknpu_device {
+@@ -190,6 +190,8 @@ struct rknpu_device {
  struct rknpu_session {
  	struct rknpu_device *rknpu_dev;
  	struct list_head list;
@@ -60,7 +60,7 @@ index be6f963b0c17..837518f27e92 100644
   */
  struct rknpu_mem_object *rknpu_mem_get(struct rknpu_device *rknpu_dev,
 diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
-index 34ca09b1ce82..8fad104119d8 100644
+index b36be7556c9f..53cad6f198fb 100644
 --- a/drivers/rknpu/src/rknpu_drv.c
 +++ b/drivers/rknpu/src/rknpu_drv.c
 @@ -26,6 +26,9 @@
@@ -73,7 +73,7 @@ index 34ca09b1ce82..8fad104119d8 100644
  #include <linux/clk.h>
  #include <linux/clk-provider.h>
  #include <linux/pm_domain.h>
-@@ -419,11 +422,43 @@ int rknpu_power_put_delay(struct rknpu_device *rknpu_dev)
+@@ -418,11 +421,43 @@ int rknpu_power_put_delay(struct rknpu_device *rknpu_dev)
  	return 0;
  }
  
@@ -117,7 +117,7 @@ index 34ca09b1ce82..8fad104119d8 100644
  	switch (args->flags) {
  	case RKNPU_GET_HW_VERSION:
  		ret = rknpu_get_hw_version(rknpu_dev, &args->value);
-@@ -491,8 +526,7 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
+@@ -490,8 +525,7 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
  		ret = 0;
  		break;
  	case RKNPU_SET_PROC_NICE:

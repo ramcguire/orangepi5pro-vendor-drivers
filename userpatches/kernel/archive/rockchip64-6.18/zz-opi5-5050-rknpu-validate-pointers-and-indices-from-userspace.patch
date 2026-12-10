@@ -88,7 +88,7 @@ index f154957c103b..be6f963b0c17 100644
  
  #endif
 diff --git a/drivers/rknpu/src/rknpu_drv.c b/drivers/rknpu/src/rknpu_drv.c
-index 0957badd87e6..f6129778bc8f 100644
+index aa9faeda5120..ee27e0b062fc 100644
 --- a/drivers/rknpu/src/rknpu_drv.c
 +++ b/drivers/rknpu/src/rknpu_drv.c
 @@ -571,8 +571,8 @@ static int rknpu_release(struct inode *inode, struct file *file)
