@@ -523,8 +523,7 @@
 }; 
 
 /*
- * opi5: Armbian's file up to here, as a dt/ file replaces Armbian's whole. The two
- * includes are ours.
+ * opi5: Armbian's file up to here, as a dt/ file replaces Armbian's whole. The
+ * include is ours.
  */
 #include "rk3588s-orangepi-5-pro-mpp.dtsi"
-#include "rk3588s-orangepi-5-pro-npu.dtsi"

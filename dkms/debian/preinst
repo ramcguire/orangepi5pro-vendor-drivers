@@ -1,0 +1,11 @@
+#!/bin/sh
+# The installed overlays, for postinst to tell whether an upgrade changed them.
+set -e
+overlays="@OVERLAYS@"
+sums=/run/orangepi5pro-vendor-drivers.overlays
+
+if [ "$1" = upgrade ]; then
+	for o in $overlays; do
+		cat "/boot/overlay-user/$o.dtbo" 2> /dev/null || true
+	done | md5sum > $sums
+fi

@@ -225,14 +225,20 @@ EOF
 		dtbs+=("$tmp/$pkg"/*.deb)
 	done
 
-	# A stand-in armbianEnv.txt with another overlay, which the package must keep.
+	# A stand-in armbianEnv.txt as v6.18.65-3 leaves it, with another overlay, which the
+	# package must keep, and the retired NPU overlay, which it must strip.
 	mkdir -p /boot
-	printf 'verbosity=1\nuser_overlays=other\n' > /boot/armbianEnv.txt
+	printf 'verbosity=1\nuser_overlays=other %s-mpp %s-npu\n' "$board_dt" "$board_dt" > /boot/armbianEnv.txt
 	v=$(version)
 	make -s -C "$here" deb OUT="$out" VERSION="$v" > /dev/null
 	ours=$out/${name}_${v}_all.deb
 	apt-get install -y -qq "$ours" > "$check/install.log" 2>&1 || { cat "$check/install.log" >&2; exit 1; }
 	echo "${ours##*/}: installed"
+	grep -q "reboot to apply" "$check/install.log" || { status=1; echo "install: no reboot notice"; }
+	# Nothing changed: no notice, and the modules reload.
+	apt-get install -y -qq --reinstall "$ours" > "$check/reinstall.log" 2>&1 ||
+		{ cat "$check/reinstall.log" >&2; exit 1; }
+	! grep -q "reboot to apply" "$check/reinstall.log" || { status=1; echo "reinstall: a reboot notice"; }
 
 	for kernel in "${kernels[@]}"; do
 		logs=$check/$kernel
@@ -297,7 +303,7 @@ EOF
 	done
 
 	overlays=$(sed -n 's/^user_overlays=//p' /boot/armbianEnv.txt)
-	[[ $overlays == "other ${board_dt}-mpp ${board_dt}-npu" ]] || { status=1; echo "user_overlays after install: $overlays"; }
+	[[ $overlays == "other ${board_dt}-mpp" ]] || { status=1; echo "user_overlays after install: $overlays"; }
 
 	# Its prerm: DKMS forgets ours, user_overlays keeps only the other.
 	apt-get remove -y -qq "$name" > "$check/remove.log" 2>&1 || { cat "$check/remove.log" >&2; status=1; }

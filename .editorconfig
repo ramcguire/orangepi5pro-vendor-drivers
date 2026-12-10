@@ -34,7 +34,7 @@ indent_size = unset
 
 # Shell without a .sh name: the maintainer scripts, the check and its hook. control continues
 # lines with one space.
-[{dkms/debian/{postinst,prerm},dkms/check.in,dkms/kernel-hook}]
+[{dkms/debian/{preinst,postinst,prerm},dkms/check.in,dkms/kernel-hook}]
 indent_style = tab
 
 [dkms/debian/control]

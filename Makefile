@@ -20,8 +20,12 @@ root := $(abspath $(OUT))/deb
 deb := $(abspath $(OUT))/$(NAME)_$(VERSION)_all.deb
 dtbos := $(patsubst overlays/%.dts,$(OUT)/dtbo/%.dtbo,$(wildcard overlays/*.dts))
 overlays := $(notdir $(basename $(dtbos)))
+# Overlays earlier versions installed: dpkg deletes their .dtbo, the maintainer scripts
+# their name in user_overlays.
+retired := rk3588s-orangepi-5-pro-npu
 # dkms/'s placeholders, and the user_overlays function in the maintainer scripts.
-fill = sed -e 's/@VERSION@/$(VERSION)/' -e 's/@PACKAGES@/$(PACKAGES)/' -e 's/@OVERLAYS@/$(overlays)/' \
+fill = sed -e 's/@VERSION@/$(VERSION)/' -e 's/@PACKAGES@/$(PACKAGES)/' \
+	-e 's/@OVERLAYS@/$(overlays)/' -e 's/@RETIRED@/$(retired)/' \
 	-e '/^@USER_OVERLAYS@$$/{r dkms/debian/user-overlays.sh' -e 'd' -e '}'
 
 .PHONY: all src deb install uninstall
@@ -51,9 +55,9 @@ deb: src $(dtbos)
 	install -D -m 644 dkms/$(NAME).service $(root)/usr/lib/systemd/system/$(NAME).service
 	install -d $(root)/boot/overlay-user $(root)/DEBIAN
 	install -m 644 $(dtbos) $(root)/boot/overlay-user/
-	$(foreach f,control postinst prerm,\
+	$(foreach f,control preinst postinst prerm,\
 		$(fill) dkms/debian/$(f) > $(root)/DEBIAN/$(f) &&) true
-	chmod 755 $(root)/DEBIAN/postinst $(root)/DEBIAN/prerm
+	chmod 755 $(root)/DEBIAN/preinst $(root)/DEBIAN/postinst $(root)/DEBIAN/prerm
 	dpkg-deb --root-owner-group -Zxz --build $(root) $(deb)
 	rm -rf $(root)
 

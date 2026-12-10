@@ -6,7 +6,7 @@
 #   check reload             # after an upgrade: swap the loaded modules for the new build
 #
 # A kernel the drivers didn't build for boots without them: mainline's drivers are
-# blacklisted and the overlays disable their nodes, so the NPU, codecs and RGA are just
+# blacklisted or their nodes disabled, so the NPU, codecs and RGA are just
 # gone. kernel only warns, and never fails the install. boot logs errors, writes the
 # login message (/run/motd.d) and fails the unit. boot also checks the system DMA heap is
 # render's. reload leaves a module in use, or one DKMS didn't build, as it is.
