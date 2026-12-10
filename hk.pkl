@@ -18,8 +18,8 @@ steps {
   ["merge_conflict"] = Builtins.check_merge_conflict
   ["case_conflict"] = Builtins.check_case_conflict
   ["editorconfig"] = (Builtins.editorconfig_checker) {
-    // Patches are byte-exact; overlays/ is generated.
-    exclude = List("userpatches/**/*.patch", "overlays/**")
+    // Patches and the drivers keep their bytes; overlays/ is generated.
+    exclude = List("userpatches/**/*.patch", "drivers/**", "overlays/**")
   }
   ["patch_modes"] = patch_modes
 }
