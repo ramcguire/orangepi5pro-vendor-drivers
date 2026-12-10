@@ -6,7 +6,7 @@ Armbian's `current` kernel (6.18) for the **Orange Pi 5 Pro** (RK3588S), with Ro
 - **multi-RGA** (`/dev/rga`): both RGA3 cores and RGA2;
 - **RKNPU 0.9.8** (`/dev/rknpu`): all three NPU cores, for Rockchip's `librknnrt`.
 
-It's an Armbian [`userpatches/`](userpatches/) directory: patches, device tree, one extension, one build config. The drivers also install alone on Armbian's own kernel with DKMS.
+The drivers are in [`drivers/`](drivers/), and install alone on Armbian's own kernel with DKMS. [`userpatches/`](userpatches/) builds them into Armbian's kernel instead: the Kbuild hooks, device tree, one extension, one build config.
 
 It also fixes Armbian's U-Boot on this board, which leaves the PCIe slot powered with its link up when Linux starts, so the YT6801 Ethernet fails on about half of the boots. See [U-Boot](#u-boot).
 
@@ -51,26 +51,26 @@ To undo it: `dd if=/root/bootarea.img of="$dev" bs=32k skip=1 seek=1 count=511 c
 
 ## Build
 
-**With Armbian.** Copy `userpatches/` (or a release's `opi5-userpatches-*.tar.gz`) into [armbian/build](https://github.com/armbian/build) at the tag `build.sh` pins, then run `./compile.sh opi5 kernel` (and `./compile.sh opi5 uboot`). To add the drivers to another build, copy `kernel/archive/rockchip64-6.18/` and `extensions/opi5.sh` and set `ENABLE_EXTENSIONS=opi5`.
+**With Armbian.** Copy a release's `opi5-userpatches-*.tar.gz` (or `tools/kernel.sh userpatches <dir>`'s output, which adds `drivers/` as a patch) into [armbian/build](https://github.com/armbian/build) at the tag `build.sh` pins, then run `./compile.sh opi5 kernel` (and `./compile.sh opi5 uboot`). To add the drivers to another build, copy `kernel/archive/rockchip64-6.18/` and `extensions/opi5.sh` and set `ENABLE_EXTENSIONS=opi5`.
 
 **Here.** With Docker and [mise](https://mise.jdx.dev), on any OS, `mise run build` runs `build.sh` in Armbian's builder image: packages and logs go to `out/`, caches to the `opi5-armbian` volume, and arguments after `--` to `compile.sh`. Other tasks (`mise tasks`):
 
 - `modules`: the three drivers, their KUnit tests and the DTB, into `out/drivers/`, with the config of the package in `out/` if there is one.
-- `check`: applies every patch with Armbian's patcher, failing on any that doesn't apply or of ours that needs fuzz, compiles the drivers, and checks that our patches alone give the drivers-only package's sources.
+- `check`: applies every patch with Armbian's patcher, `drivers/` as one, failing on any that doesn't apply or of ours that needs fuzz, checks that the patched tree has `drivers/`'s files, and compiles the drivers.
 - `kunit`: boots the built package in QEMU and runs every KUnit suite.
 - `build -- OPI5_DEBUG=yes`: a test kernel with KASAN, UBSAN, lockdep and DMA API checks, for `kunit` and the abuse tests. Not for release. `RGA_DEBUG_FS=1` keeps RGA's debugfs, which the package leaves out too.
 - `overlays`: `dt/` as overlays for Armbian's DTB, into `overlays/` (committed) and `out/overlays/`. Fails unless they reproduce our DTB, node order included.
 - `deb`: the drivers-only package (`make deb`). `dkms-check`: installs it against Armbian's headers packages (`package[=version]`, default the newest `current`), checks the build, that the modules it blacklists aren't built in, the overlays, and the merged tree's nodes and the overlay nodes landing on Armbian's (`tools/merged-dt.txt`), and removes it.
-- `queue-import`, `shell`, `queue-export`: edit the patches as git commits (`tools/kernel.sh queue`).
+- `shell`: a shell in the builder image, with the kernel tree `modules` builds in `/work/kernel`.
 - `tests` (the abuse tests, static arm64), `bump-report`, `lint`, `renovate-check`, `clean`.
 
-**CI.** `check.yml` runs `check` on every push and every third day, skipping Armbian's patching while nothing it depends on changed, and runs `dkms-check` against Armbian's newest `current` and `edge` on apt and `current` on beta.armbian.com, where kernels land first (`edge`, and beta outside the schedule, only warn). A scheduled failure opens an issue, closed by the next pass. On `main`, `release.yml` releases when `userpatches/`, `build.sh`, the drivers-only package or the builder image changed: `build.yml` builds and runs `kunit`, then tags `v<kernel>-<n>` and publishes notes from the commits (`cliff.toml`). A tag pushed by hand releases too. Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org), checked by hk locally and `pr-title.yml`; pull requests are squash-merged. `hk install` sets up the local hooks, whose pre-commit also drops executable bits that patches give to non-scripts.
+**CI.** `check.yml` runs `check` on every push and every third day, skipping Armbian's patching while nothing it depends on changed, and runs `dkms-check` against Armbian's newest `current` and `edge` on apt and `current` on beta.armbian.com, where kernels land first (`edge`, and beta outside the schedule, only warn). A scheduled failure opens an issue, closed by the next pass. On `main`, `release.yml` releases when `drivers/`, `userpatches/`, `build.sh`, the drivers-only package or the builder image changed: `build.yml` builds and runs `kunit`, then tags `v<kernel>-<n>` and publishes notes from the commits (`cliff.toml`). A tag pushed by hand releases too. Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org), checked by hk locally and `pr-title.yml`; pull requests are squash-merged. `hk install` sets up the local hooks, whose pre-commit also drops executable bits that patches give to non-scripts.
 
 **Bumps** follow Armbian's tags; we never patch ahead of Armbian. On Tuesdays, Renovate opens one pull request moving the Armbian tag, the 6.18.y kernel and the builder image together, and one for everything else, which doesn't release. On bump pull requests, `check.yml` adds `tools/bump-report.sh`'s report: Armbian patches that failed or overlap ours, new vendor commits to the files we import, and config drift (explain it, then `mise run bump-report -- --update`).
 
 ## Patches
 
-The thousands digit is the purpose.
+Each was a patch until the drivers moved to `drivers/`, where each is now a commit; `userpatches/` keeps only `2020`, with the Kbuild hooks. The thousands digit is the purpose.
 
 | Patch | What it does |
 | --- | --- |

@@ -2,23 +2,23 @@
 # The patched kernel tree, through Armbian's patcher:
 #
 #   tools/kernel.sh patch [dir] [compile.sh parameters]
-#   tools/kernel.sh queue import|export|check [dir]
 #   tools/kernel.sh modules [src] [build]
+#   tools/kernel.sh userpatches <dir>
 #
-# patch: apply every patch with compile.sh kernel-patches-to-git. Fails on a patch that
-# doesn't apply, one of ours that needs fuzz, a dt/ .dts that drifted from Armbian's, or
-# U-Boot patches outside Armbian's patch dir. The result is kept as refs/opi5/patched and
-# reused while Armbian's patch hashes are unchanged (delete cache/opi5-patch.key to rerun).
-# dir gets a checkout of it, as an O= build fails in Armbian's own worktree.
-#
-# queue: our patches as commits on tag opi5-base in dir (default work/kernel). import won't
-# replace a queue holding anything not in userpatches/. export maps commits to files by
-# position: to add a patch, add zz-opi5-<n>-<name>.patch and re-import.
+# patch: apply every patch with compile.sh kernel-patches-to-git, drivers/ as one patch
+# first. Fails on a patch that doesn't apply, one of ours that needs fuzz, a dt/ .dts that
+# drifted from Armbian's, or U-Boot patches outside Armbian's patch dir. The result is kept
+# as refs/opi5/patched and reused while Armbian's patch hashes are unchanged (delete
+# cache/opi5-patch.key to rerun). dir gets a checkout of it, as an O= build fails in
+# Armbian's own worktree.
 #
 # modules: only our modules, their KUnit tests and the board DTB, into $OUT_DIR/drivers/.
-# src (default work/kernel, imported if missing) is the tree; build (default work/build) is
-# the O= dir. With a kernel package in $OUT_DIR its config is used, so the modules load on
-# it (no MODVERSIONS: only the release must match); otherwise Armbian's, a compile check.
+# src (default work/kernel, from patch if missing) is the tree, with drivers/ and dt/ copied
+# in; build (default work/build) is the O= dir. With a kernel package in $OUT_DIR its config
+# is used, so the modules load on it (no MODVERSIONS: only the release must match);
+# otherwise Armbian's, a compile check.
+#
+# userpatches: userpatches/ as Armbian takes it, with drivers/ as a patch, into dir.
 set -euo pipefail
 # shellcheck source=tools/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -148,91 +148,6 @@ patch_cmd() {
 	fi
 }
 
-format_patches() {
-	git -C "$1" format-patch -q -N --zero-commit --no-signature --abbrev=12 -o "$2" opi5-base..
-}
-
-# Whether the queue in $1 is all in userpatches/: nothing uncommitted but the dt/ files, and
-# each commit byte-identical to its patch.
-in_userpatches() {
-	local tree=$1 dir f status=0
-	local -a old new skip=()
-	git -C "$tree" rev-parse -q --verify opi5-base > /dev/null || return 1
-	for f in "$patchdir"/dt/*; do
-		skip+=(":!arch/arm64/boot/dts/rockchip/${f##*/}")
-	done
-	[[ -z $(git -C "$tree" status --porcelain -- . "${skip[@]}") ]] || return 1
-	dir=$(mktemp -d -p "$tmp")
-	format_patches "$tree" "$dir"
-	old=("$patchdir"/zz-opi5-*.patch)
-	new=("$dir"/*.patch)
-	if [[ ${#new[@]} -ne ${#old[@]} ]]; then
-		status=1
-	else
-		for f in "${!new[@]}"; do
-			cmp -s "${new[f]}" "${old[f]}" || { status=1; break; }
-		done
-	fi
-	return "$status"
-}
-
-queue_import() {
-	local tree=$1 bare ref=refs/opi5/patched log ours f
-	local -a dt
-	if [[ -e $tree ]] && ! in_userpatches "$tree"; then
-		die "$tree has changes or commits not in userpatches/: export them, or delete it"
-	fi
-
-	patch_cmd
-	rm -rf "$tree"
-	bare=$(kernel_git)
-
-	# Newest first: Armbian's DT commits, ours, then Armbian's patches. ours is our oldest's depth.
-	log=$(git -C "$bare" log --max-count=2000 --format='%H %s' "$ref")
-	ours=$(awk '$2 ~ /^zz-opi5-/ { n = NR } END { print n + 0 }' <<< "$log")
-	[[ $ours -gt 0 ]] || die "no zz-opi5 commits in $ref"
-	mapfile -t dt < <(awk '$2 ~ /^zz-opi5-/ { exit } / Armbian (Bare Device Tree|automatic DT Makefile)/ { print $1 }' <<< "$log" | tac)
-
-	git init -q "$tree"
-	fetch_local "$tree" "$bare" "$ref" $((ours + 1))
-	git -C "$tree" config user.name opi5
-	git -C "$tree" config user.email noreply@example.invalid
-	git -C "$tree" checkout -q -b opi5 "FETCH_HEAD~$ours"
-	git -C "$tree" cherry-pick --allow-empty "${dt[@]}" > /dev/null
-	git -C "$tree" tag opi5-base
-	# From the files, as Armbian rewrites the commit messages.
-	for f in "$patchdir"/zz-opi5-*.patch; do
-		git -C "$tree" am -q -3 "$f"
-	done
-	echo "$tree: $(git -C "$tree" rev-list --count opi5-base..) patches on opi5-base"
-}
-
-queue_export() {
-	local tree=$1 dir i
-	local -a old new
-	old=("$patchdir"/zz-opi5-*.patch)
-	dir=$(mktemp -d -p "$tmp")
-	format_patches "$tree" "$dir"
-	new=("$dir"/*.patch)
-	[[ ${#new[@]} -eq ${#old[@]} ]] || die "${#new[@]} commits but ${#old[@]} patch files (see tools/kernel.sh)"
-	rm "${old[@]}"
-	for i in "${!new[@]}"; do
-		# zz-opi5-<n>- from the old name, the rest from format-patch's.
-		mv "${new[i]}" "$patchdir/$(cut -d- -f1-3 <<< "${old[i]##*/}")-$(cut -d- -f2- <<< "${new[i]##*/}")"
-	done
-	give_back "$patchdir"/zz-opi5-*.patch
-}
-
-queue_cmd() {
-	local tree=${2:-$here/work/kernel}
-	case ${1:-} in
-	import) queue_import "$tree" ;;
-	export) queue_export "$tree" ;;
-	check) in_userpatches "$tree" || die "$tree differs from userpatches/" ;;
-	*) usage ;;
-	esac
-}
-
 modules_cmd() {
 	local src=${1:-$here/work/kernel} build=${2:-$here/work/build}
 	local dtb=rockchip/$board_dt.dtb release='' built f s
@@ -247,8 +162,9 @@ modules_cmd() {
 
 	armbian_checkout
 	# Not after || or &&, where set -e wouldn't apply inside it.
-	if [[ ! -d $src/.git ]]; then queue_import "$src"; fi
-	# dt/ holds whole files, not patches. A new .dts also needs its Makefile line: re-import.
+	if [[ ! -d $src/.git ]]; then patch_cmd "$src"; fi
+	drivers_to_tree "$src"
+	# dt/ holds whole files, not patches. A new .dts also needs its Makefile line: delete src.
 	for f in "$patchdir"/dt/*; do
 		cmp -s "$f" "$src/arch/arm64/boot/dts/rockchip/${f##*/}" || cp "$f" "$src/arch/arm64/boot/dts/rockchip/"
 	done
@@ -336,7 +252,7 @@ cmd=${1:-}
 shift || true
 case $cmd in
 patch) patch_cmd "$@" ;;
-queue) queue_cmd "$@" ;;
+userpatches) userpatches_to "${1:?usage: kernel.sh userpatches <dir>}" ;;
 modules) modules_cmd "$@" ;;
 *) usage ;;
 esac

@@ -1,0 +1,5 @@
+# Where each package's vendor files come from, for tools/bump-report.sh:
+# <package> <its directory there> <url> <pin> [(<branch>)]. include/uapi/ keeps its path.
+rk-vcodec drivers/video/rockchip/mpp https://github.com/rockchip-linux/kernel b4ef083dc0c3 (develop-6.1)
+rga3 drivers/video/rockchip/rga3 https://github.com/rockchip-linux/kernel b4ef083dc0c3 (develop-6.1)
+rknpu . https://github.com/w568w/rknpu-module a8792fe6b633

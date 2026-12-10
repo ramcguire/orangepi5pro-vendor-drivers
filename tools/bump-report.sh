@@ -6,7 +6,7 @@
 # 1. Armbian patches that didn't apply, and whether the kernel already has each (it
 #    reverse-applies): then the kernel ran ahead of Armbian's tag.
 # 2. Armbian patches touching files ours touch.
-# 3. New vendor commits since the pins in our patches' Origin: lines, to the files we import.
+# 3. New vendor commits since the pins in drivers/origins.txt, to the files we import.
 # 4. Drift in the config symbols that matter to our drivers and to hangs, against
 #    tools/config-baseline.txt; --update rewrites it from build/.config.
 #
@@ -83,7 +83,7 @@ else
 		echo "| --- | --- | --- |"
 		while IFS=$'\t' read -r name status; do
 			file=
-			for d in "$patchdir" "$armbian/patch/kernel/archive/${patchdir##*/}"; do
+			for d in "$armbian"/{userpatches,patch}/kernel/archive/"${patchdir##*/}"; do
 				if [[ -f $d/$name.patch ]]; then file=$d/$name.patch; break; fi
 			done
 			if [[ -z $file ]]; then
@@ -124,11 +124,14 @@ fi
 
 echo "### 3. Vendor sources since our pins"
 echo
-# Origin: <url> <pin> [(<branch>)], and the files each patch adds or changes.
-for f in "$patchdir"/*.patch; do
-	origin=$(grep -m1 -oE '^Origin: https://github\.com/[^ ]+ [0-9a-f]{7,40}( \([^)]+\))?' "$f") || continue
-	sed -n 's|^+++ b/||p' "$f" | sed "s|^|${origin#Origin: }\t|"
-done | LC_ALL=C sort -u > "$tmp/origins"
+# <url> <pin> [(<branch>)], and each file of the package at its path there.
+while read -r pkg there origin; do
+	[[ -n $pkg && $pkg != \#* ]] || continue
+	(cd "$here/drivers/$pkg" && find . -type f | sed 's|^\./||') | while read -r f; do
+		if [[ $there != . && $f != include/uapi/* ]]; then f=$there/$f; fi
+		printf '%s\t%s\n' "$origin" "$f"
+	done
+done < "$here/drivers/origins.txt" | LC_ALL=C sort -u > "$tmp/origins"
 cut -f1 "$tmp/origins" | LC_ALL=C sort -u | while read -r url pin branch; do
 	branch=${branch#(}
 	branch=${branch%)}
@@ -153,10 +156,7 @@ cut -f1 "$tmp/origins" | LC_ALL=C sort -u | while read -r url pin branch; do
 		echo "- $url: pin \`$pin\` not found (head \`$head\`)"
 		continue
 	fi
-	# Our files at the source's paths (the vendor kernel keeps them in drivers/video/rockchip/).
 	mapfile -t paths < <(awk -F'\t' -v o="$url $pin${branch:+ ($branch)}" '$1 == o { print $2 }' "$tmp/origins" |
-		sed -e 's|^drivers/media/platform/rockchip/rga/rga3/|drivers/video/rockchip/rga3/|' \
-			-e 's|^drivers/media/platform/rockchip/mpp/|drivers/video/rockchip/mpp/|' |
 		grep -vE '(^|/)(Kconfig|Makefile|Kbuild)$' |
 		xargs -r git -C "$repo" ls-tree -r --name-only "$pin" -- || true)
 	count=$(git -C "$repo" rev-list --count "$pin..HEAD" -- "${paths[@]}")
@@ -165,7 +165,7 @@ cut -f1 "$tmp/origins" | LC_ALL=C sort -u | while read -r url pin branch; do
 	echo "- [$name]($url)${branch:+ \`$branch\`}: $count new since \`$pin\` in $scope (head \`$head\`)"
 	git -C "$repo" log --format="  - [\`%h\`]($url/commit/%H) %as %s" "$pin..HEAD" -- "${paths[@]}"
 done
-[[ -s $tmp/origins ]] || echo "No Origin: lines in our patches."
+[[ -s $tmp/origins ]] || echo "No sources in drivers/origins.txt."
 echo
 echo "Mark each new commit applied or not applicable on the pull request."
 echo

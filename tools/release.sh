@@ -6,8 +6,8 @@
 #   tools/release.sh notes <tag>   # the release notes, in Markdown (git-cliff with cliff.toml)
 #
 # A release is due when what the packages are built from changed since the last one:
-# userpatches/, build.sh (Armbian's pin), the DKMS package's own files and scripts, or
-# mise.toml's builder image (the compiler).
+# userpatches/, drivers/, build.sh (Armbian's pin), the DKMS package's own files and
+# scripts, or mise.toml's builder image (the compiler).
 set -euo pipefail
 # shellcheck source=tools/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -19,8 +19,8 @@ plan() {
 	last=$(git describe --tags --abbrev=0 --match 'v[0-9]*-[0-9]*' HEAD 2> /dev/null || true)
 	if [[ -z $last ]]; then
 		why="no release yet"
-	elif ! git diff --quiet "$last" HEAD -- userpatches build.sh Makefile dkms udev overlays tools/dkms.sh tools/lib.sh; then
-		why="userpatches/, build.sh or the DKMS package changed since $last"
+	elif ! git diff --quiet "$last" HEAD -- userpatches drivers build.sh Makefile dkms udev overlays tools/dkms.sh tools/lib.sh; then
+		why="userpatches/, drivers/, build.sh or the DKMS package changed since $last"
 	elif git diff "$last" HEAD -- mise.toml | grep -q '^[-+]builder = '; then
 		why="the builder image changed since $last"
 	else

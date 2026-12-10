@@ -2,9 +2,9 @@
 # Armbian sources this file; opts_* and kernel_work_dir are its own.
 # shellcheck disable=SC2034,SC2154
 #
-# Kconfig for the zz-opi5-* kernel patches. Their symbols lack useful defaults, so all are set
-# here, and the build fails if one isn't in the final .config (an unmet dependency drops
-# it silently).
+# Kconfig for the drivers (drivers/, hooked in by the zz-opi5-* patch). Their symbols lack
+# useful defaults, so all are set here, and the build fails if one isn't in the final
+# .config (an unmet dependency drops it silently).
 
 # RGA's debugfs can reset a core mid-job: only with RGA_DEBUG_FS=1.
 declare -g opi5_rga_debug_fs=n

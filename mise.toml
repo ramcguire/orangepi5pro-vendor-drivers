@@ -74,11 +74,12 @@ description = "Install the drivers-only package against Armbian's headers and DT
 run = "{{vars.docker}} --platform linux/arm64 {{vars.debian}} tools/dkms.sh check"
 
 [tasks.check]
-description = "Apply all patches with Armbian's patcher, compile the drivers and DTB from that tree, and check the DKMS sources and overlays/ against it"
+description = "Apply all patches with Armbian's patcher, drivers/ as one, compile the drivers and DTB from that tree, and check the DKMS sources and overlays/ against it"
 run = [
   "{{vars.armbian}} {{vars.builder}} tools/kernel.sh patch /work/check",
-  "{{vars.armbian}} --env OUT_DIR=/work/check-out {{vars.builder}} tools/kernel.sh modules /work/check /work/check-build",
+  # Before modules, which copies drivers/ into the tree.
   "{{vars.armbian}} {{vars.builder}} -c \"tools/dkms.sh src /src/out/src --against /work/check && tools/overlays.sh /work/check\"",
+  "{{vars.armbian}} --env OUT_DIR=/work/check-out {{vars.builder}} tools/kernel.sh modules /work/check /work/check-build",
 ]
 
 [tasks.bump-report]
@@ -97,16 +98,8 @@ outputs = ["out/tests/*"]
 # The chown: make runs as root in the container.
 run = "{{vars.armbian}} {{vars.builder}} -c \"make -C tests && chown -R --reference=. out/tests\""
 
-[tasks.queue-import]
-description = "Import the patches as commits in the opi5-work volume, from Armbian's patcher (tools/kernel.sh queue)"
-run = "{{vars.armbian}} {{vars.builder}} tools/kernel.sh queue import /work/kernel"
-
-[tasks.queue-export]
-description = "Write the queue's commits back to userpatches/ (tools/kernel.sh queue)"
-run = "{{vars.armbian}} {{vars.builder}} tools/kernel.sh queue export /work/kernel"
-
 [tasks.shell]
-description = "A shell in the builder image: the repository in /src, the queue in /work/kernel"
+description = "A shell in the builder image: the repository in /src, the kernel tree in /work/kernel"
 run = "{{vars.armbian}} --interactive --tty {{vars.builder}}"
 
 [tasks.lint]
@@ -118,5 +111,5 @@ description = "Validate renovate.json (in Renovate's image)"
 run = "docker run --rm --mount \"type=bind,source={{config_root}},target=/src,readonly\" --workdir /src --entrypoint renovate-config-validator {{vars.renovate}} --strict"
 
 [tasks.clean]
-description = "Delete the opi5-armbian and opi5-work volumes (caches, checkouts, queue)"
+description = "Delete the opi5-armbian and opi5-work volumes (caches, checkouts, kernel trees)"
 run = "docker volume rm opi5-armbian opi5-work"

@@ -7,7 +7,7 @@
 #   make deb              # out/orangepi5pro-vendor-drivers_<version>_all.deb
 #   sudo make install RGA_DEBUG_FS=1   # keeps RGA's debugfs, which can reset a core mid-job
 #
-# The sources come from our patches alone (tools/dkms.sh src, into $(OUT)/src/); overlays/
+# The sources come from drivers/ (tools/dkms.sh src, into $(OUT)/src/); overlays/
 # is generated from dt/ and committed (mise run overlays).
 
 NAME := orangepi5pro-vendor-drivers

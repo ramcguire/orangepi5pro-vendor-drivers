@@ -5,9 +5,9 @@
 #   tools/dkms.sh version
 #   tools/dkms.sh check [package[=version] ...]   # default: linux-headers-current-rockchip64
 #
-# src: the drivers' sources from our patches alone, applied to an empty tree (the Makefile
-# runs it on the board, so git and bash only). --against fails unless a patched tree gives
-# the same files and dkms/rknpu/governor.h is still the tree's.
+# src: the packages' sources, from drivers/ and dkms/ (the Makefile runs it on the board).
+# --against fails unless a patched kernel tree has drivers/'s files and
+# dkms/rknpu/governor.h is still the tree's.
 # Each module carries $VERSION (default: version) as opi5_version. RGA_DEBUG_FS=1 keeps
 # RGA's debugfs.
 #
@@ -27,27 +27,24 @@ usage() {
 	exit 2
 }
 
-# <package> <tree path> [path in the package]; a directory's contents go to the top.
-files=(
-	"rk-vcodec drivers/media/platform/rockchip/mpp"
-	"rk-vcodec include/uapi/linux/rk-mpp.h include/uapi/linux/rk-mpp.h"
-	"rga3 drivers/media/platform/rockchip/rga/rga3"
-	"rknpu drivers/rknpu"
-)
-
-# sources <tree> <dst>: the packages from a patched tree, plus ours from dkms/.
+# sources <dst> [tree]: the packages from drivers/, or from a patched kernel tree at
+# drivers/'s paths, plus ours from dkms/.
 sources() {
-	local tree=$1 dst=$2 entry pkg path to dir
+	local dst=$1 tree=${2:-} pkg dir f
 	rm -rf "$dst"
-	for entry in "${files[@]}"; do
-		read -r pkg path to <<< "$entry"
-		if [[ -n $to ]]; then
-			mkdir -p "$(dirname "$dst/$pkg/$to")"
-			cp "$tree/$path" "$dst/$pkg/$to"
-		else
-			mkdir -p "$dst/$pkg"
-			cp -R "$tree/$path/." "$dst/$pkg"
+	for pkg in "${packages[@]}"; do
+		mkdir -p "$dst/$pkg"
+		if [[ -z $tree ]]; then
+			cp -R "$here/drivers/$pkg/." "$dst/$pkg"
+			# Not executable, as drivers/ reads on a Windows bind mount.
+			find "$dst/$pkg" -type f -exec chmod 644 {} +
+			continue
 		fi
+		cp -R "$tree/${tree_dirs[$pkg]}/." "$dst/$pkg"
+		while read -r f; do
+			mkdir -p "$(dirname "$dst/$pkg/$f")"
+			cp "$tree/$f" "$dst/$pkg/$f"
+		done < <(cd "$here/drivers/$pkg" && find include/uapi -type f 2> /dev/null)
 	done
 	# Our copies of the kernel's governor headers: headers packages don't ship drivers/.
 	install -m 644 "$here/dkms/rknpu/governor.h" "$here/dkms/rknpu/devfreq-governor.h" "$dst/rknpu/src/include/compat/linux/"
@@ -66,37 +63,24 @@ sources() {
 }
 
 src() {
-	local dst=$out/src against='' entry pkg path to p
-	local -a includes=()
+	local dst=$out/src against=''
 	while [[ $# -gt 0 ]]; do
 		case $1 in
 		--against) against=${2:?tree}; shift 2 ;;
 		*) dst=$1; shift ;;
 		esac
 	done
-	[[ -d $patchdir ]] || die "no $patchdir for kernel $kernel"
 	# Stamped into each module by opi5_version.c.
 	pkg_version=${VERSION:-$(version)}
-
-	for entry in "${files[@]}"; do
-		read -r pkg path to <<< "$entry"
-		# A file, or a directory's files (* crosses /).
-		if [[ -n $to ]]; then includes+=("--include=$path"); else includes+=("--include=$path/*"); fi
-	done
-	# Outside any repository, so paths are the tree's.
-	mkdir "$tmp/tree"
-	for p in "$patchdir"/zz-opi5-*.patch; do
-		git -C "$tmp/tree" apply --whitespace=nowarn "${includes[@]}" "$p" || die "${p##*/} doesn't apply"
-	done
-	sources "$tmp/tree" "$dst"
+	sources "$dst"
 
 	if [[ -n $against ]]; then
-		sources "$against" "$tmp/against"
-		diff -r "$tmp/against" "$dst" || die "the patches alone differ from $against"
+		sources "$tmp/against" "$against"
+		diff -r "$tmp/against" "$dst" || die "$against's drivers differ from drivers/"
 		# Our copy, which sources() puts on both sides, against the kernel's.
 		diff "$against/drivers/devfreq/governor.h" "$here/dkms/rknpu/governor.h" ||
 			die "dkms/rknpu/governor.h differs from $against's; copy it"
-		echo "dkms: the patches alone match $against"
+		echo "dkms: $against's drivers match drivers/"
 	fi
 	give_back "$dst"
 	echo "$(cd "$dst" && echo *) in $dst"

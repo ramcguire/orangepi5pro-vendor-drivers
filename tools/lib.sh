@@ -57,9 +57,52 @@ armbian_checkout() {
 	echo "armbian/build $armbian_tag ($armbian_commit) in $armbian"
 }
 
+# Where each package in drivers/ goes in a kernel tree; its include/uapi/ goes to the tree's.
+declare -A tree_dirs=(
+	[rk-vcodec]=drivers/media/platform/rockchip/mpp
+	[rga3]=drivers/media/platform/rockchip/rga/rga3
+	[rknpu]=drivers/rknpu
+)
+# The patch that adds drivers/ to the kernel, in the userpatches/ Armbian gets.
+drivers_patch=zz-opi5-1000-add-the-vendor-drivers.patch
+
+# drivers_to_tree <tree>: drivers/ into a kernel tree, replacing what's there.
+drivers_to_tree() {
+	local tree=$1 pkg dir
+	for pkg in "${packages[@]}"; do
+		dir=$tree/${tree_dirs[$pkg]}
+		rm -rf "$dir"
+		mkdir -p "$dir"
+		cp -R "$here/drivers/$pkg/." "$dir/"
+		[[ -d $dir/include/uapi ]] || continue
+		mkdir -p "$tree/include/uapi"
+		cp -R "$dir/include/uapi/." "$tree/include/uapi/"
+		rm -r "$dir/include/uapi"
+		rmdir --ignore-fail-on-non-empty "$dir/include"
+	done
+}
+
+# userpatches_to <dir>: userpatches/ as Armbian takes it, with drivers/ as one patch first.
+userpatches_to() {
+	local dst=$1 t=$tmp/drivers-tree
+	local -a id=(-c user.name=opi5 -c user.email=noreply@example.invalid)
+	rm -rf "$dst" "$t"
+	cp -R "$here/userpatches" "$dst"
+	git init -q "$t"
+	drivers_to_tree "$t"
+	# Not executable, as drivers/ reads on a Windows bind mount.
+	find "$t" -path "$t/.git" -prune -o -type f -exec chmod 644 {} +
+	git -C "$t" add -A
+	# A fixed date, so the patch, and Armbian's hash of it, change only with drivers/.
+	GIT_AUTHOR_DATE='2026-08-08T00:00:00Z' GIT_COMMITTER_DATE='2026-08-08T00:00:00Z' \
+		git -C "$t" "${id[@]}" commit -q -m "Add the vendor drivers" \
+		-m "Generated from drivers/ by tools/lib.sh."
+	git -C "$t" format-patch -q --root --stdout --zero-commit --no-signature --abbrev=12 HEAD \
+		> "$dst/kernel/archive/${patchdir##*/}/$drivers_patch"
+}
+
 armbian_userpatches() {
-	rm -rf "$armbian/userpatches"
-	cp -R "$here/userpatches" "$armbian/userpatches"
+	userpatches_to "$armbian/userpatches"
 }
 
 # The git dir of Armbian's kernel worktree: cache/git-bare/kernel, or shallow-kernel-<x.y>
