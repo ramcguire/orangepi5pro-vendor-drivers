@@ -39,19 +39,16 @@
 /* sample interval: 1000ms */
 #define RKNPU_LOAD_INTERVAL 1000000000
 
-#define LOG_INFO(fmt, args...) pr_info(LOG_TAG ": " fmt, ##args)
-#if KERNEL_VERSION(5, 5, 0) <= LINUX_VERSION_CODE
-#define LOG_WARN(fmt, args...) pr_warn(LOG_TAG ": " fmt, ##args)
-#else
-#define LOG_WARN(fmt, args...) pr_warning(LOG_TAG ": " fmt, ##args)
-#endif
+/* opi5: rate-limited, since clients can trigger most of them at will */
+#define LOG_INFO(fmt, args...) pr_info_ratelimited(LOG_TAG ": " fmt, ##args)
+#define LOG_WARN(fmt, args...) pr_warn_ratelimited(LOG_TAG ": " fmt, ##args)
 #define LOG_DEBUG(fmt, args...) pr_devel(LOG_TAG ": " fmt, ##args)
-#define LOG_ERROR(fmt, args...) pr_err(LOG_TAG ": " fmt, ##args)
+#define LOG_ERROR(fmt, args...) pr_err_ratelimited(LOG_TAG ": " fmt, ##args)
 
-#define LOG_DEV_INFO(dev, fmt, args...) dev_info(dev, LOG_TAG ": " fmt, ##args)
-#define LOG_DEV_WARN(dev, fmt, args...) dev_warn(dev, LOG_TAG ": " fmt, ##args)
+#define LOG_DEV_INFO(dev, fmt, args...) dev_info_ratelimited(dev, LOG_TAG ": " fmt, ##args)
+#define LOG_DEV_WARN(dev, fmt, args...) dev_warn_ratelimited(dev, LOG_TAG ": " fmt, ##args)
 #define LOG_DEV_DEBUG(dev, fmt, args...) dev_dbg(dev, LOG_TAG ": " fmt, ##args)
-#define LOG_DEV_ERROR(dev, fmt, args...) dev_err(dev, LOG_TAG ": " fmt, ##args)
+#define LOG_DEV_ERROR(dev, fmt, args...) dev_err_ratelimited(dev, LOG_TAG ": " fmt, ##args)
 
 #define RKNPU_MAX_IOMMU_DOMAIN_NUM 16
 #define RKNPU_CACHE_SG_TABLE_NUM 2

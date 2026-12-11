@@ -439,10 +439,10 @@ static int rknpu_mem_import(struct rknpu_device *rknpu_dev,
 	spin_unlock(&rknpu_dev->lock);
 	args->obj_addr = buf->mem.handle;
 
-	LOG_DEV_INFO(rknpu_dev->dev,
-		     "mem_import: fd=%u size=%zu dma_addr=%pad nents=%u obj=%llu\n",
-		     args->handle, buf->mem.size, &buf->mem.dma_addr,
-		     sgt->nents, buf->mem.handle);
+	LOG_DEV_DEBUG(rknpu_dev->dev,
+		      "mem_import: fd=%u size=%zu dma_addr=%pad nents=%u obj=%llu\n",
+		      args->handle, buf->mem.size, &buf->mem.dma_addr,
+		      sgt->nents, buf->mem.handle);
 	return 0;
 
 err_unmap:
