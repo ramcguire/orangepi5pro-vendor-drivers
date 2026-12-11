@@ -208,14 +208,12 @@ static inline int rknpu_job_wait(struct rknpu_job *job)
 	struct rknpu_submit *args = job->args;
 	struct rknpu_task *last_task = NULL;
 	struct rknpu_subcore_data *subcore_data = NULL;
-	struct rknpu_job *entry, *q;
 	void __iomem *rknpu_core_base = NULL;
 	int core_index = rknpu_wait_core_index(job->args->core_mask);
 	unsigned long flags;
 	int wait_count = 0;
 	bool continue_wait = false;
 	int ret = -EINVAL;
-	int i = 0;
 
 	subcore_data = &rknpu_dev->subcore_datas[core_index];
 
@@ -249,23 +247,16 @@ static inline int rknpu_job_wait(struct rknpu_job *job)
 		}
 	} while (ret == 0 && continue_wait);
 
+	/*
+	 * opi5: still queued behind another client's job. This unlinked it
+	 * with list_del, and rknpu_job_abort() then unlinked the poisoned
+	 * entry again, under irq_lock. Abort unlinks it from every core, and
+	 * resets a core that committed it after this check.
+	 */
 	last_task = job->last_task;
 	if (!last_task) {
-		spin_lock_irqsave(&rknpu_dev->irq_lock, flags);
-		for (i = 0; i < job->use_core_num; i++) {
-			subcore_data = &rknpu_dev->subcore_datas[i];
-			list_for_each_entry_safe(
-				entry, q, &subcore_data->todo_list, head[i]) {
-				if (entry == job) {
-					list_del(&job->head[i]);
-					break;
-				}
-			}
-		}
-		spin_unlock_irqrestore(&rknpu_dev->irq_lock, flags);
-
 		LOG_ERROR("job commit failed\n");
-		return ret < 0 ? ret : -EINVAL;
+		return -ETIMEDOUT;
 	}
 
 	last_task->int_status = job->int_status[core_index];

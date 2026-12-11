@@ -1,7 +1,7 @@
 /* Bad requests the NPU driver must refuse without touching memory.
  * Build with tests/Makefile, then run on the board as root: ./rknpu-abuse
  * Never run it against an unhardened rknpu: case 2 dereferences a wild pointer there.
- * Cases 22-29 make the cores fault or time out, which the driver reports and recovers from
+ * Cases 22-31 make the cores fault or time out, which the driver reports and recovers from
  * by resetting the core. */
 #include <errno.h>
 #include <fcntl.h>
@@ -258,6 +258,26 @@ int main(void)
 	submit.fence_fd = exported.fd;
 	timed(npu, &submit, "29 SUBMIT after a signalled in-fence", EFAULT, 0, 1000);
 	close(exported.fd);
+
+	/* Queued behind another job on its core, a job whose wait expires before it starts. Its
+	 * wait unlinked it, and abort unlinked it again: a kernel oops with the NPU's lock held. */
+	submit.flags = JOB_PC;
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0) {
+		submit.subcore_task[0] = (struct subcore){ 1, 1 };
+		submit.timeout = 2000;
+		_exit(ioctl(npu, SUBMIT, &submit) < 0 && errno == ETIMEDOUT ? 0 : 1);
+	}
+	usleep(200000);
+	submit.subcore_task[0] = (struct subcore){ 0, 1 };
+	submit.timeout = 100;
+	timed(npu, &submit, "30 SUBMIT behind a job that never ends, timeout 100 ms", ETIMEDOUT, 250,
+	      1500);
+	expect("  ...and that job times out", pid > 0 && waitpid(pid, &status, 0) == pid &&
+	       WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1, 0);
+	submit.timeout = 2000;
+	timed(npu, &submit, "31 SUBMIT on core 0 after them", EFAULT, 0, 1000);
 	close(buf_fd);
 	close(other);
 	close(npu);
