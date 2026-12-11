@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034 # ARMBIAN_*: read by tools/lib.sh.
-# Build the opi5 kernel and U-Boot packages with Armbian into $OUT_DIR (default out/).
+# Build Armbian's U-Boot package with our patches into $OUT_DIR (default out/).
 #
 #   ./build.sh [compile.sh parameters]
 #
@@ -15,12 +15,7 @@ ARMBIAN_COMMIT=fccff8066590a64dcbad9d8938abf8280b15d941
 
 # shellcheck source=tools/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/tools/lib.sh"
-debs=(
-	"linux-image-$branch-$family"
-	"linux-dtb-$branch-$family"
-	"linux-headers-$branch-$family"
-	"linux-u-boot-$armbian_board-$branch"
-)
+deb=linux-u-boot-$armbian_board-$branch
 
 # Logs to out/, where they outlive the container: ours, and Armbian's logs and summaries.
 mkdir -p "$out"
@@ -48,18 +43,12 @@ armbian_checkout
 armbian_userpatches
 
 built=$armbian/output/debs
-for deb in "${debs[@]}"; do
-	rm -f "$built/$deb"_*.deb
-done
+rm -f "$built/$deb"_*.deb
 
-(cd "$armbian" && ./compile.sh opi5 kernel "$@")
 (cd "$armbian" && ./compile.sh opi5 uboot "$@")
 
-rm -f "$out"/linux-*.deb "$out/SHA256SUMS"
-for deb in "${debs[@]}"; do
-	found=("$built/$deb"_*.deb)
-	[[ ${#found[@]} -eq 1 && -f ${found[0]} ]] || die "expected one $deb package in $built, found ${#found[@]}"
-	cp "${found[0]}" "$out/"
-done
-(cd "$out" && sha256sum linux-*.deb > SHA256SUMS)
-cat "$out/SHA256SUMS"
+rm -f "$out"/linux-u-boot-*.deb
+found=("$built/$deb"_*.deb)
+[[ ${#found[@]} -eq 1 && -f ${found[0]} ]] || die "expected one $deb package in $built, found ${#found[@]}"
+cp "${found[0]}" "$out/"
+echo "${found[0]##*/} in $out"

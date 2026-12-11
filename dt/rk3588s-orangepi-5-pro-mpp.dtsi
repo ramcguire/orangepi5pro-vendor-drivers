@@ -1,10 +1,11 @@
 /*
- * opi5: the vendor MPP (RKVDEC2, RKVENC2) and multi-RGA nodes for the
- * zz-opi5-1xxx drivers. Included at the end of rk3588s-orangepi-5-pro.dts.
+ * opi5: the vendor MPP (RKVDEC2, RKVENC2) and multi-RGA nodes for drivers/rk-vcodec
+ * and drivers/rga3, on Armbian's rk3588s-orangepi-5-pro.dts. tools/overlays.sh makes
+ * it an overlay.
  */
 
 / {
-	/* Codec core numbers (3020). */
+	/* Codec core numbers. */
 	aliases {
 		rkvdec0 = &rkvdec0;
 		rkvdec1 = &rkvdec1;

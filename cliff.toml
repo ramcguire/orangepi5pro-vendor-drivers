@@ -1,21 +1,18 @@
-# git-cliff (https://git-cliff.org): the release notes (tools/release.sh notes), with the
-# changes from conventional commits. CI and docs commits are left out. KERNEL and
-# ARMBIAN_TAG come from the environment.
+# git-cliff (https://git-cliff.org): the release notes and the next version (tools/release.sh),
+# from conventional commits. CI and docs commits are left out. ARMBIAN_TAG comes from the
+# environment.
 
 [changelog]
 body = """
-Linux {{ get_env(name="KERNEL") }} with Armbian {{ get_env(name="ARMBIAN_TAG") }}, for the Orange Pi 5 Pro. On an Armbian `current` install:
+Rockchip's MPP, RGA3 and NPU drivers for the Orange Pi 5 Pro, as DKMS modules for Armbian's own `current` or `edge` kernel. On the board:
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-apt install ./linux-image-*.deb ./linux-dtb-*.deb ./linux-headers-*.deb
-apt-mark hold linux-image-current-rockchip64 linux-dtb-current-rockchip64 linux-headers-current-rockchip64
+apt install ./orangepi5pro-vendor-drivers_*.deb
 reboot
 ```
 
-`linux-u-boot-orangepi5pro-current` is Armbian's U-Boot with the fix for the Ethernet missing on about half of the boots. It doesn't depend on the kernel, and installing it doesn't write it to the boot device. See the README's U-Boot section.
-
-To build it yourself, extract `opi5-userpatches-{{ version }}.tar.gz` into armbian/build at {{ get_env(name="ARMBIAN_TAG") }} and run `./compile.sh opi5 kernel` and `./compile.sh opi5 uboot`.
+`linux-u-boot-orangepi5pro-current` is Armbian's U-Boot ({{ get_env(name="ARMBIAN_TAG") }}) with the fix for the Ethernet missing on about half of the boots. Installing it doesn't write it to the boot device: see the README's U-Boot section.
 
 ## Changes{% if previous.version %} since {{ previous.version }}{% endif %}
 {% for group, commits in commits | group_by(attribute="group") %}
@@ -32,7 +29,7 @@ trim = true
 [git]
 conventional_commits = true
 filter_unconventional = true
-tag_pattern = "^v[0-9]+\\.[0-9]+(\\.[0-9]+)?-[0-9]+$"
+tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
 # The HTML comments order the groups and are stripped from the headings. CI changes don't
 # change the packages.
 commit_parsers = [
@@ -44,3 +41,7 @@ commit_parsers = [
   { message = "^(build|chore)\\(deps\\)", group = "<!-- 4 -->Dependencies" },
   { message = ".*", skip = true },
 ]
+
+# The first release; later ones bump from the commits.
+[bump]
+initial_tag = "v1.0.0"

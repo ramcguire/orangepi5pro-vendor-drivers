@@ -2,14 +2,14 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "semanticCommits": "enabled",
-  "description": "Each pull request runs check.yml, and each merge that changes the packages runs a build of up to 6 hours, so updates come in two grouped pull requests (packageRules), majors included, rebased only on conflicts rather than on every push to main.",
+  "description": "Each pull request runs check.yml, and each merge that changes the packages releases, so updates come in two grouped pull requests (packageRules), majors included, rebased only on conflicts rather than on every push to main.",
   "rebaseWhen": "conflicted",
   "separateMajorMinor": false,
   "customManagers": [
     {
-      "description": "A `# renovate:` line, then NAME=value (or declare -g NAME=tag:value), then an optional NAME_COMMIT=<sha> digest line",
+      "description": "A `# renovate:` line, then NAME=value, then an optional NAME_COMMIT=<sha> digest line",
       "customType": "regex",
-      "managerFilePatterns": ["/^build\\.sh$/", "/^userpatches/config-opi5\\.conf$/"],
+      "managerFilePatterns": ["/^build\\.sh$/", "/^tools/lib\\.sh$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: packageName=(?<packageName>\\S+))?\\n[^\\n=]*=(?:tag:)?(?<currentValue>\\S+)(?:\\n[A-Z_]+_COMMIT=(?<currentDigest>[0-9a-f]{40}))?"
       ]
@@ -37,7 +37,7 @@
   ],
   "packageRules": [
     {
-      "description": "Everything that doesn't change the packages (GitHub Actions, mise's tools, hk's Pkl package, Renovate's image): one pull request. Merging it doesn't release. Listed first, so the group below takes its dependencies out.",
+      "description": "Everything that doesn't change the packages (GitHub Actions, mise's tools, hk's Pkl package, Renovate's image, the test kernel): one pull request. Merging it doesn't release. Listed first, so the group below takes its dependencies out.",
       "matchPackageNames": ["*"],
       "groupName": "tooling"
     },
@@ -47,14 +47,14 @@
       "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-trunk\\.(?<build>\\d+))?$"
     },
     {
-      "description": "Stay on 6.18.y, the line Armbian's current branch builds. Leaving it is a port, not a bump.",
+      "description": "The test kernel stays on 6.18.y, the line Armbian's current branch builds. Leaving it is a port, not a bump.",
       "matchDepNames": ["linux"],
       "versioning": "regex:^v(?<major>6)\\.(?<minor>18)\\.(?<patch>\\d+)$"
     },
     {
-      "description": "Everything the packages are built from, in one pull request, so the merge releases once (release.yml): Armbian's tag, the 6.18.y kernel tag, and the builder image, whose -latest digest moves most days. check.yml tests Armbian's patches and ours on the new kernel together. If the kernel is ahead of Armbian's patches, the check fails and the pull request waits for Armbian's next tag. Opened on Tuesdays, after Armbian's Monday tag, for at most one release a week.",
-      "matchDepNames": ["armbian/build", "linux", "ghcr.io/armbian/docker-armbian-build"],
-      "groupName": "Armbian and kernel",
+      "description": "What U-Boot is built from, in one pull request, so the merge releases once (release.yml): Armbian's tag and the builder image, whose -latest digest moves most days. check.yml builds U-Boot with our patches on it. Opened on Tuesdays, after Armbian's Monday tag, for at most one release a week.",
+      "matchDepNames": ["armbian/build", "ghcr.io/armbian/docker-armbian-build"],
+      "groupName": "Armbian",
       "schedule": ["* * * * 2"]
     }
   ]

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
-# Kconfig values for the out-of-tree build.
+# The driver's config value, set only here; the driver's Kbuild has its -D flags.
 CONFIG_ROCKCHIP_RKNPU := m
 
 include $(src)/Makefile

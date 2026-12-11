@@ -1,58 +1,110 @@
 #!/usr/bin/env bash
-# Run a kernel package's KUnit suites in QEMU, without a board:
+# KUnit and the kernel's debug checks for drivers/, on a test kernel in QEMU:
 #
-#   tools/kunit.sh [linux-image .deb]   # default: the one in $OUT_DIR (out/)
+#   tools/kunit.sh [dir]   # dir defaults to work/test-kernel
 #
-# Boots the package's vmlinuz on QEMU's virt machine, with an initramfs of every module that
-# needs kunit.ko and tools/kunit-init.c as /init, which loads them (KUnit runs a module's
-# suites as it loads) and prints the results. Fails unless every module loads, each reports
-# a suite, no test fails, and the kernel logs no BUG, Oops, panic, or KASAN, UBSAN, lockdep
-# or DMA-API report. Logs and results go to $OUT_DIR/kunit/.
+# Builds mainline $test_kernel (tools/lib.sh) in dir for QEMU's virt machine: arm64's
+# virtconfig plus tools/test-kernel.config (KUnit, KASAN, UBSAN, lockdep, DMA API checks,
+# the lockup and hung-task detectors). Never released. Then the package's sources with their
+# KUnit tests, out of tree against it, which fails on a symbol the kernel lacks. Boots it with
+# an initramfs of the test modules, their dependencies, and tools/kunit-init.c as /init,
+# which loads them (KUnit runs a module's suites as it loads) and prints the results. Fails
+# unless every module loads, each reports a suite, no test fails, and the kernel logs no BUG,
+# Oops, panic, or KASAN, UBSAN, lockdep or DMA-API report. Logs and results go to
+# $OUT_DIR/kunit/.
 set -euo pipefail
 
 # shellcheck source=tools/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-deb=${1:-}
-if [[ -z $deb ]]; then
-	found=("$out"/linux-image-*.deb)
-	[[ ${#found[@]} -eq 1 && -f ${found[0]} ]] ||
-		die "expected one linux-image package in $out, found ${#found[@]}"
-	deb=${found[0]}
-fi
+dir=${1:-$here/work/test-kernel}
+ver=${test_kernel#v}
+src=$dir/linux-$ver
+build=$dir/build
+fragment=$here/tools/test-kernel.config
 results=$out/kunit
 timeout=${KUNIT_TIMEOUT:-900}
 
-if ! command -v qemu-system-aarch64 > /dev/null; then
-	echo "installing qemu-system-arm"
+for tool in qemu-system-aarch64 cpio depmod; do
+	command -v "$tool" > /dev/null && continue
+	echo "installing qemu-system-arm, cpio, kmod"
 	apt-get update -qq
-	DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends qemu-system-arm > /dev/null
+	DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends qemu-system-arm cpio kmod > /dev/null
+	break
+done
+
+test_kernel_src "$dir" > /dev/null
+# Its own, which CI caches.
+export CCACHE_DIR=$dir/ccache
+mkdir -p "$CCACHE_DIR"
+[[ -f $CCACHE_DIR/ccache.conf ]] || echo "max_size = 2G" > "$CCACHE_DIR/ccache.conf"
+mk=(make -C "$src" O="$build" ARCH=arm64 "CROSS_COMPILE=ccache $cross" -j"$(nproc)")
+
+# Only a changed kernel or fragment reconfigures, so an unchanged one rebuilds nothing.
+{ echo "# linux-$ver"; cat "$fragment"; } > "$tmp/config.input"
+if ! cmp -s "$tmp/config.input" "$build/.config.input"; then
+	rm -rf "$build"
+	mkdir -p "$build"
+	"${mk[@]}" -s virtconfig
+	# The last assignment wins.
+	cat "$fragment" >> "$build/.config"
+	"${mk[@]}" -s olddefconfig 2>&1 | { grep -v 'override: reassigning' || true; } >&2
+	cp "$tmp/config.input" "$build/.config.input"
 fi
+missing=()
+while IFS= read -r line; do
+	case $line in
+	CONFIG_*=*) grep -qx "$line" "$build/.config" || missing+=("$line") ;;
+	"# CONFIG_"*" is not set")
+		sym=${line#\# }
+		sym=${sym%% *}
+		! grep -q "^$sym=" "$build/.config" || missing+=("$sym=n")
+		;;
+	esac
+done < "$fragment"
+[[ ${#missing[@]} -eq 0 ]] || die "not in the test kernel's .config (unmet dependency?): ${missing[*]}"
 
-dpkg-deb -x "$deb" "$tmp/pkg"
-vmlinuz=("$tmp"/pkg/boot/vmlinuz-*)
-release=${vmlinuz[0]##*/vmlinuz-}
-moddir=$tmp/pkg/lib/modules/$release
-[[ -f $moddir/modules.dep ]] || depmod -b "$tmp/pkg" "$release"
+echo "building linux-$ver"
+"${mk[@]}" -s Image modules
+release=$("${mk[@]}" -s kernelrelease)
 
-# The test modules: those that need kunit.ko, but not KUnit's helper libraries. Each comes
-# after its dependencies, which modules.dep lists last first.
-mapfile -t tests < <(grep -E ' kernel/lib/kunit/kunit\.ko( |$)' "$moddir/modules.dep" |
-	cut -d: -f1 | grep -v '_kunit_helpers\.ko$' | sort)
-[[ ${#tests[@]} -gt 0 ]] || die "no KUnit test modules in $deb"
+# Our copy of a header headers packages lack.
+diff "$src/drivers/devfreq/governor.h" "$here/dkms/rknpu/governor.h" ||
+	die "dkms/rknpu/governor.h differs from linux-$ver's; copy it"
+
+# The package's sources, plus the tests it leaves out.
+"$here/tools/dkms.sh" src "$dir/src" > /dev/null
+for pkg in "${packages[@]}"; do
+	for f in "$here/drivers/$pkg"/*_kunit.c; do
+		[[ ! -f $f ]] || cp "$f" "$dir/src/$pkg/"
+	done
+	"${mk[@]}" -s M="$dir/src/$pkg" OPI5_KUNIT=1 modules
+done
+
+root=$dir/root
+rm -rf "$root" "$dir/modules"
+"${mk[@]}" -s INSTALL_MOD_PATH="$dir/modules" modules_install
+moddir=$dir/modules/lib/modules/$release
+mkdir -p "$moddir/extra"
+cp "$dir"/src/*/*.ko "$moddir/extra/"
+depmod -b "$dir/modules" "$release"
+
+# The test modules, ours named *_kunit.
+# Each comes after its dependencies, which modules.dep lists last first.
+mapfile -t tests < <(grep -E '^extra/[^:]*_kunit\.ko:' "$moddir/modules.dep" | cut -d: -f1 | sort)
+[[ ${#tests[@]} -gt 0 ]] || die "no KUnit test modules built"
 declare -A seen=()
 order=()
 for t in "${tests[@]}"; do
 	read -r -a deps <<< "$(grep -m1 "^$t:" "$moddir/modules.dep" | cut -d: -f2)"
 	for ((i = ${#deps[@]} - 1; i >= -1; i--)); do
-		m=${deps[i]:-}
-		[[ $i -ge 0 ]] || m=$t
+		m=$t
+		[[ $i -lt 0 ]] || m=${deps[i]}
 		[[ -z ${seen[$m]:-} ]] || continue
 		seen[$m]=1
 		order+=("$m")
 	done
 done
 
-root=$tmp/root
 mkdir -p "$root/dev" "$root/debugfs" "$root/lib/modules"
 for m in "${order[@]}"; do
 	mkdir -p "$root/lib/modules/${m%/*}"
@@ -60,7 +112,7 @@ for m in "${order[@]}"; do
 	echo "/lib/modules/$m"
 done > "$root/modules"
 "${cross}gcc" -O2 -Wall -Wextra -Werror -static -o "$root/init" "$here/tools/kunit-init.c"
-(cd "$root" && find . | cpio -o -H newc --quiet --owner 0:0) | gzip -1 > "$tmp/initramfs.gz"
+(cd "$root" && find . | cpio -o -H newc --quiet --owner 0:0) | gzip -1 > "$dir/initramfs.gz"
 echo "$release: ${#tests[@]} test modules (${#order[@]} modules with their dependencies)"
 
 # loglevel=5: warnings and worse on the console, not KUnit's own KTAP lines (info).
@@ -70,7 +122,7 @@ status=0
 timeout "$timeout" qemu-system-aarch64 \
 	-machine virt,gic-version=3 -cpu max,pauth-impdef=on -smp 2 -m 2G \
 	-nographic -no-reboot -nic none -serial mon:stdio \
-	-kernel "${vmlinuz[0]}" -initrd "$tmp/initramfs.gz" \
+	-kernel "$build/arch/arm64/boot/Image" -initrd "$dir/initramfs.gz" \
 	-append "console=ttyAMA0 loglevel=5 panic=-1" < /dev/null |
 	tr -d '\r' > "$results/console.log" || status=$?
 case $status in
@@ -90,7 +142,8 @@ fail() { echo "::error::$*"; status=1; }
 grep -q '^kunit-init: done$' "$results/console.log" || fail "/init didn't finish (see $results/console.log)"
 while IFS= read -r line; do fail "${line#kunit-init: error: }"; done < <(grep '^kunit-init: error: ' "$results/console.log" || true)
 while IFS= read -r line; do fail "kernel: $line"; done < <(
-	grep -E 'BUG:|Oops|Kernel panic|Unable to handle kernel|KASAN|kernel BUG at|UBSAN:|DMA-API:|possible (circular|recursive) locking|inconsistent lock state|suspicious RCU usage' 		"$results/console.log" || true)
+	grep -E 'BUG:|Oops|Kernel panic|Unable to handle kernel|KASAN|kernel BUG at|UBSAN:|DMA-API:|possible (circular|recursive) locking|inconsistent lock state|suspicious RCU usage' \
+		"$results/console.log" || true)
 
 suites=("$results"/*.ktap)
 [[ -f ${suites[0]} ]] || suites=()

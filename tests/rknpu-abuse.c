@@ -1,8 +1,8 @@
-/* Bad requests the 5050 and 5110-5140 NPU hardening patches must refuse without touching memory.
+/* Bad requests the NPU driver must refuse without touching memory.
  * Build with tests/Makefile, then run on the board as root: ./rknpu-abuse
- * Never run it against a driver without 5050: case 2 dereferences a wild pointer there.
- * Case 22 needs 5170, and cases 23-25 5180 on mainline's nodes; without them, they fail after
- * the job's timeout. */
+ * Never run it against an unhardened rknpu: case 2 dereferences a wild pointer there.
+ * Cases 22-25 make each core fault or time out, which the driver reports and recovers from
+ * by resetting the core. */
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/dma-heap.h>

@@ -35,3 +35,8 @@ lands /rga@fdb60000
 lands /iommu@fdb60f00
 lands /rga@fdb70000
 lands /iommu@fdb70f00
+
+# Nodes whose probe order numbers their cores, in the order the DTB must have them.
+order /rga@fdb60000 /rga@fdb70000 /rga@fdb80000
+order /rkvenc-core@fdbd0000 /rkvenc-core@fdbe0000
+order /rkvdec-core@fdc38000 /rkvdec-core@fdc48000

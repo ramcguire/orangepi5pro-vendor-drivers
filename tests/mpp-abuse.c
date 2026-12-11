@@ -1,6 +1,7 @@
-/* Bad requests the 4040 and 4050 MPP hardening patches must refuse without touching memory.
+/* Bad requests the MPP driver must refuse without touching memory: register-translation
+ * indices and decoder formats past their tables, and rkvenc register ranges that wrap.
  * Build with tests/Makefile, then run on the board as root: ./mpp-abuse
- * Never run it against a driver without them: cases 1, 3 and 4 write past a heap buffer there.
+ * Never run it against Rockchip's unhardened driver: cases 1, 3 and 4 write past a heap buffer there.
  * The ioctl succeeds either way (MPP drops a refused task silently), so each case
  * looks for the driver's refusal in the kernel log instead. */
 #include <errno.h>

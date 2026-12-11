@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
 # The drivers-only DKMS package:
 #
-#   tools/dkms.sh src [out] [--against tree]      # out defaults to out/src
+#   tools/dkms.sh src [out]                       # out defaults to out/src
 #   tools/dkms.sh version
 #   tools/dkms.sh check [package[=version] ...]   # default: linux-headers-current-rockchip64
 #
 # src: the packages' sources, from drivers/ and dkms/ (the Makefile runs it on the board).
-# --against fails unless a patched kernel tree has drivers/'s files and
-# dkms/rknpu/governor.h is still the tree's.
 # Each module carries $VERSION (default: version) as opi5_version. RGA_DEBUG_FS=1 keeps
 # RGA's debugfs.
 #
-# version: v6.18.63-1 gives 6.18.63.1, then +<n>.g<commit>[.dirty]; untagged 0+g<commit>,
-# without git 0. $GIT_DESCRIBE stands in for git describe.
+# version: v1.2.3 gives 1.2.3, then +<n>.g<commit>[.dirty]; untagged 0+g<commit>, without
+# git 0. $GIT_DESCRIBE stands in for git describe.
 #
 # check: on a throwaway arm64 system, install Armbian's headers from $ARMBIAN_APT (default
 # apt.armbian.com) and the package, build it for each kernel, apply the overlays to the
@@ -27,29 +25,21 @@ usage() {
 	exit 2
 }
 
-# sources <dst> [tree]: the packages from drivers/, or from a patched kernel tree at
-# drivers/'s paths, plus ours from dkms/.
+# sources <dst>: the packages from drivers/, plus ours from dkms/.
 sources() {
-	local dst=$1 tree=${2:-} pkg dir f
+	local dst=$1 pkg dir
 	rm -rf "$dst"
 	for pkg in "${packages[@]}"; do
 		mkdir -p "$dst/$pkg"
-		if [[ -z $tree ]]; then
-			cp -R "$here/drivers/$pkg/." "$dst/$pkg"
-			# Not executable, as drivers/ reads on a Windows bind mount.
-			find "$dst/$pkg" -type f -exec chmod 644 {} +
-			continue
-		fi
-		cp -R "$tree/${tree_dirs[$pkg]}/." "$dst/$pkg"
-		while read -r f; do
-			mkdir -p "$(dirname "$dst/$pkg/$f")"
-			cp "$tree/$f" "$dst/$pkg/$f"
-		done < <(cd "$here/drivers/$pkg" && find include/uapi -type f 2> /dev/null)
+		cp -R "$here/drivers/$pkg/." "$dst/$pkg"
+		# Not executable, as drivers/ reads on a Windows bind mount.
+		find "$dst/$pkg" -type f -exec chmod 644 {} +
 	done
 	# Our copies of the kernel's governor headers: headers packages don't ship drivers/.
 	install -m 644 "$here/dkms/rknpu/governor.h" "$here/dkms/rknpu/devfreq-governor.h" "$dst/rknpu/src/include/compat/linux/"
 	for dir in "$dst"/*/; do
-		rm -f "$dir/Kconfig" "$dir"/*_kunit.c
+		# The KUnit tests are tools/kunit.sh's.
+		rm -f "$dir"/*_kunit.c
 		pkg=$(basename "$dir")
 		[[ -f $here/dkms/$pkg/Kbuild ]] || continue
 		# Ours includes the driver's, as Makefile.
@@ -63,25 +53,11 @@ sources() {
 }
 
 src() {
-	local dst=$out/src against=''
-	while [[ $# -gt 0 ]]; do
-		case $1 in
-		--against) against=${2:?tree}; shift 2 ;;
-		*) dst=$1; shift ;;
-		esac
-	done
+	local dst=${1:-$out/src}
 	# Stamped into each module by opi5_version.c.
 	pkg_version=${VERSION:-$(version)}
 	sources "$dst"
 
-	if [[ -n $against ]]; then
-		sources "$tmp/against" "$against"
-		diff -r "$tmp/against" "$dst" || die "$against's drivers differ from drivers/"
-		# Our copy, which sources() puts on both sides, against the kernel's.
-		diff "$against/drivers/devfreq/governor.h" "$here/dkms/rknpu/governor.h" ||
-			die "dkms/rknpu/governor.h differs from $against's; copy it"
-		echo "dkms: $against's drivers match drivers/"
-	fi
 	give_back "$dst"
 	echo "$(cd "$dst" && echo *) in $dst"
 }
@@ -89,12 +65,13 @@ src() {
 version() {
 	local describe re version commit
 	local -a extra=()
-	describe=${GIT_DESCRIBE:-$(git -C "$here" -c safe.directory="$here" describe --tags --match 'v*' --dirty 2> /dev/null || true)}
-	re='^v([0-9.]+)-([0-9]+)(-([0-9]+)-g([0-9a-f]+))?(-dirty)?$'
+	# vX.Y.Z tags only.
+	describe=${GIT_DESCRIBE:-$(git -C "$here" -c safe.directory="$here" describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude 'v*-*' --dirty 2> /dev/null || true)}
+	re='^v([0-9]+\.[0-9]+\.[0-9]+)(-([0-9]+)-g([0-9a-f]+))?(-dirty)?$'
 	if [[ $describe =~ $re ]]; then
-		version=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
-		[[ -z ${BASH_REMATCH[3]} ]] || extra+=("${BASH_REMATCH[4]}" "g${BASH_REMATCH[5]}")
-		[[ -z ${BASH_REMATCH[6]} ]] || extra+=(dirty)
+		version=${BASH_REMATCH[1]}
+		[[ -z ${BASH_REMATCH[2]} ]] || extra+=("${BASH_REMATCH[3]}" "g${BASH_REMATCH[4]}")
+		[[ -z ${BASH_REMATCH[5]} ]] || extra+=(dirty)
 		if [[ ${#extra[@]} -gt 0 ]]; then
 			version+=+$(IFS=.; echo "${extra[*]}")
 		fi
@@ -106,11 +83,21 @@ version() {
 	echo "$version"
 }
 
-# merged_nodes <dtb>: each node of tools/merged-dt.txt that differs, and fails on one.
+# merged_nodes <dtb>: each node of tools/merged-dt.txt that differs, and each `order` line
+# whose nodes the DTB has in another order; fails on one.
 merged_nodes() {
-	local dtb=$1 path want got st bad=0
+	local dtb=$1 path want got st c bad=0
+	local -a children
+	mapfile -t children < <(fdtget -l "$dtb" / | sed 's|^|/|')
 	while read -r path want; do
-		[[ -n $path && $path != \#* && $path != lands ]] || continue
+		case $path in
+		"" | \#* | lands) continue ;;
+		order)
+			got=$(for c in "${children[@]}"; do [[ " $want " != *" $c "* ]] || echo "$c"; done | paste -sd' ')
+			[[ $got == "$want" ]] || { bad=1; echo "  order: ${got:-none}, not $want"; }
+			continue
+			;;
+		esac
 		if got=$(fdtget -t s "$dtb" "$path" compatible 2> /dev/null); then
 			st=$(fdtget -t s "$dtb" "$path" status 2> /dev/null) || st=okay
 			got="$st $got"

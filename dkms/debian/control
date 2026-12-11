@@ -1,5 +1,5 @@
 Package: orangepi5pro-vendor-drivers
-Version: @VERSION@
+Version: 1:@VERSION@
 Architecture: all
 Section: kernel
 Priority: optional

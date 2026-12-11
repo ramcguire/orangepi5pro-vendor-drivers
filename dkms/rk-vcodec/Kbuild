@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
-# Kconfig values for the out-of-tree build: make variables and -D flags.
+# The driver's config values, set only here: make variables and -D flags.
 CONFIG_ROCKCHIP_MPP_SERVICE := m
+# On: MPP only queries command support if /proc/mpp_service/supports-cmd exists.
 CONFIG_ROCKCHIP_MPP_PROC_FS := y
 CONFIG_ROCKCHIP_MPP_RKVDEC2 := y
 CONFIG_ROCKCHIP_MPP_RKVENC2 := y
@@ -10,6 +11,11 @@ ccflags-y += -DCONFIG_ROCKCHIP_MPP_PROC_FS=1
 ccflags-y += -DCONFIG_ROCKCHIP_MPP_RKVDEC2=1
 ccflags-y += -DCONFIG_ROCKCHIP_MPP_RKVENC2=1
 ccflags-y += -I$(src)/include
+
+# The KUnit tests: only in tools/kunit.sh's build, which adds their sources.
+ifeq ($(OPI5_KUNIT),1)
+CONFIG_ROCKCHIP_MPP_KUNIT_TEST := m
+endif
 
 include $(src)/Makefile
 
