@@ -1071,13 +1071,13 @@ int rga_request_release_signal(struct rga_scheduler_t *scheduler, struct rga_job
 }
 
 struct rga_request *rga_request_config(struct rga_user_request *user_request,
-				       struct rga_session *session)
+				       struct rga_session *session, bool blit)
 {
 	int ret;
 	unsigned long flags;
 	struct rga_pending_request_manager *request_manager;
 	struct rga_request *request;
-	struct rga_req *task_list;
+	struct rga_req *task_list, *old_list;
 
 	request_manager = rga_drvdata->pend_request_manager;
 	if (request_manager == NULL) {
@@ -1120,6 +1120,20 @@ struct rga_request *rga_request_config(struct rga_user_request *user_request,
 
 	spin_lock_irqsave(&request->lock, flags);
 
+	/*
+	 * opi5: a running request's commit reads task_list and task_count
+	 * unlocked, and blit holds a pointer into its own list. Swapping them
+	 * then broke both; the old list also leaked.
+	 */
+	if (request->is_running || request->blit) {
+		spin_unlock_irqrestore(&request->lock, flags);
+		rga_req_err(request, "can not re-config a running or blit request\n");
+		ret = -EBUSY;
+		goto err_free_task_list;
+	}
+
+	old_list = request->task_list;
+	request->blit = blit;
 	request->use_batch_mode = true;
 	request->task_list = task_list;
 	request->task_count = user_request->task_num;
@@ -1129,6 +1143,8 @@ struct rga_request *rga_request_config(struct rga_user_request *user_request,
 	request->feature = task_list[0].feature;
 
 	spin_unlock_irqrestore(&request->lock, flags);
+
+	kfree(old_list);
 
 	return request;
 

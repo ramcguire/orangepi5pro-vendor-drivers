@@ -412,6 +412,8 @@ struct rga_request {
 	struct rga_session *session;
 	/* opi5: the id's reference was dropped (cancel or exit) */
 	bool id_released;
+	/* opi5: configured by the blit ioctl, which holds task_list */
+	bool blit;
 
 	spinlock_t lock;
 	struct kref refcount;
