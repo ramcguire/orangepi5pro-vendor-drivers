@@ -1,7 +1,7 @@
 /* Bad requests the NPU driver must refuse without touching memory.
  * Build with tests/Makefile, then run on the board as root: ./rknpu-abuse
  * Never run it against an unhardened rknpu: case 2 dereferences a wild pointer there.
- * Cases 22-25 make each core fault or time out, which the driver reports and recovers from
+ * Cases 22-27 make the cores fault or time out, which the driver reports and recovers from
  * by resetting the core. */
 #include <errno.h>
 #include <fcntl.h>
@@ -76,18 +76,21 @@ static __u64 import(int npu, int *buf_fd)
 	return create.obj_addr;
 }
 
-/* A blocking submit that must fail with want_errno within max_ms. */
-static void timed(int npu, struct submit *submit, const char *what, int want_errno, long max_ms)
+/* A blocking submit that must fail with want_errno after min_ms and within max_ms. */
+static void timed(int npu, struct submit *submit, const char *what, int want_errno, long min_ms,
+		  long max_ms)
 {
 	struct timespec t0, t1;
 	long ms;
+	int good;
 
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	expect(what, ioctl(npu, SUBMIT, submit), want_errno);
 	clock_gettime(CLOCK_MONOTONIC, &t1);
 	ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
-	printf("%s %s: %ld ms (want < %ld)\n", ms < max_ms ? "PASS" : "FAIL", what, ms, max_ms);
-	failures += ms >= max_ms;
+	good = ms >= min_ms && ms < max_ms;
+	printf("%s %s: %ld ms (want %ld to %ld)\n", good ? "PASS" : "FAIL", what, ms, min_ms, max_ms);
+	failures += !good;
 }
 
 int main(void)
@@ -205,19 +208,29 @@ int main(void)
 		submit.timeout = 2000;
 		submit.subcore_task[core] = (struct subcore){ 0, 1 };
 		snprintf(what, sizeof(what), "22 SUBMIT on core %d, an unmapped address", core);
-		timed(npu, &submit, what, EFAULT, 1000);
+		timed(npu, &submit, what, EFAULT, 0, 1000);
 		snprintf(what, sizeof(what), "23 SUBMIT on core %d again, after its reset", core);
-		timed(npu, &submit, what, EFAULT, 1000);
+		timed(npu, &submit, what, EFAULT, 0, 1000);
 
 		submit.timeout = 500;
 		submit.subcore_task[core] = (struct subcore){ 1, 1 };
 		snprintf(what, sizeof(what), "24 SUBMIT on core %d, a job that never ends", core);
-		timed(npu, &submit, what, ETIMEDOUT, 1500);
+		timed(npu, &submit, what, ETIMEDOUT, 500, 1500);
 		submit.timeout = 2000;
 		submit.subcore_task[core] = (struct subcore){ 0, 1 };
 		snprintf(what, sizeof(what), "25 SUBMIT on core %d, an unmapped address after it", core);
-		timed(npu, &submit, what, EFAULT, 1000);
+		timed(npu, &submit, what, EFAULT, 0, 1000);
 	}
+
+	/* The timeout is clamped to 100 ms to 10 s: the wait can't be interrupted. */
+	submit.core_mask = 1;
+	submit.subcore_task[0] = (struct subcore){ 1, 1 };
+	submit.timeout = 0;
+	timed(npu, &submit, "26 SUBMIT a job that never ends, timeout 0 (raised to 100 ms)", ETIMEDOUT, 100,
+	      1000);
+	submit.timeout = 0xffffffff;
+	timed(npu, &submit, "27 SUBMIT a job that never ends, timeout 49 days (cut to 10 s)", ETIMEDOUT,
+	      10000, 11500);
 	close(buf_fd);
 	close(other);
 	close(npu);

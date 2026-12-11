@@ -28,6 +28,10 @@
 /* opi5: the core's IOMMU interrupt reaches the GIC only while unmasked here */
 #define RKNPU_INT_IOMMU_FAULT BIT(16)
 
+/* opi5: the bounds of a job's timeout, in ms */
+#define RKNPU_TIMEOUT_MIN_MS 100
+#define RKNPU_TIMEOUT_MAX_MS 10000
+
 static int rknpu_wait_core_index(int core_mask)
 {
 	int index = 0;
@@ -963,6 +967,15 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 		LOG_ERROR("invalid rknpu core mask: %#x", args->core_mask);
 		goto err_put;
 	}
+
+	/*
+	 * opi5: the wait can't be interrupted, since the core may still be
+	 * running the job, so bound it (librknnrt asks for 6 s). The floor
+	 * keeps a job from timing out, and its core being reset, before it
+	 * could run.
+	 */
+	args->timeout = clamp_t(__u32, args->timeout, RKNPU_TIMEOUT_MIN_MS,
+				RKNPU_TIMEOUT_MAX_MS);
 
 #ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 	if (rknpu_check_tasks(rknpu_dev, args, task_obj->size)) {
