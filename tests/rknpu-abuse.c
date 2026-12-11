@@ -1,10 +1,11 @@
 /* Bad requests the NPU driver must refuse without touching memory.
  * Build with tests/Makefile, then run on the board as root: ./rknpu-abuse
  * Never run it against an unhardened rknpu: case 2 dereferences a wild pointer there.
- * Cases 22-27 make the cores fault or time out, which the driver reports and recovers from
+ * Cases 22-29 make the cores fault or time out, which the driver reports and recovers from
  * by resetting the core. */
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
 #include <linux/ioctl.h>
 #include <linux/types.h>
@@ -35,6 +36,8 @@ struct task {
 #define ACTION _IOWR(MAGIC, 0x00, struct action)
 #define JOB_PC 1
 #define JOB_NONBLOCK 2
+#define JOB_FENCE_IN 8
+#define JOB_FENCE_OUT 16
 #define ACT_RESET 6
 #define SET_PROC_NICE 19
 #define SUBMIT _IOWR(MAGIC, 0x01, struct submit)
@@ -231,6 +234,30 @@ int main(void)
 	submit.timeout = 0xffffffff;
 	timed(npu, &submit, "27 SUBMIT a job that never ends, timeout 49 days (cut to 10 s)", ETIMEDOUT,
 	      10000, 11500);
+
+	/* An out-fence only for a job that ran: a failed one left an fd the caller never learned. */
+	int before = dup(0), after;
+
+	close(before);
+	submit.subcore_task[0] = (struct subcore){ 0, 1 };
+	submit.timeout = 2000;
+	submit.flags = JOB_PC | JOB_FENCE_OUT;
+	expect("28 SUBMIT with an out-fence, a job that faults", ioctl(npu, SUBMIT, &submit), EFAULT);
+	after = dup(0);
+	close(after);
+	errno = EBADF;
+	expect("  ...leaves no fence fd", after == before ? 0 : -1, 0);
+
+	/* An in-fence from another driver, already signalled (the dma-buf has no fences): the
+	 * job runs, and faults. */
+	struct dma_buf_export_sync_file exported = { .flags = DMA_BUF_SYNC_READ };
+
+	expect("  export a signalled fence from the task buffer",
+	       ioctl(buf_fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &exported), 0);
+	submit.flags = JOB_PC | JOB_FENCE_IN;
+	submit.fence_fd = exported.fd;
+	timed(npu, &submit, "29 SUBMIT after a signalled in-fence", EFAULT, 0, 1000);
+	close(exported.fd);
 	close(buf_fd);
 	close(other);
 	close(npu);

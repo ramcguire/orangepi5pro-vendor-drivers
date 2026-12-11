@@ -1010,12 +1010,15 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 		 * Wait if the fence is from a foreign context, or if the fence
 		 * array contains any fence from a foreign context.
 		 */
-		ret = 0;
+		ret = 1;
 		if (!dma_fence_match_context(in_fence,
 					     rknpu_dev->fence_ctx->context))
-			ret = dma_fence_wait_timeout(in_fence, true,
-						     args->timeout);
+			ret = dma_fence_wait_timeout(
+				in_fence, true, msecs_to_jiffies(args->timeout));
 		dma_fence_put(in_fence);
+		/* opi5: timeout is in ms, and 0 is a timeout, not success */
+		if (ret == 0)
+			ret = -ETIMEDOUT;
 		if (ret < 0) {
 			if (ret != -ERESTARTSYS)
 				LOG_ERROR("Error (%d) waiting for fence!\n",
@@ -1039,8 +1042,6 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 			rknpu_job_free(job);
 			return ret;
 		}
-		job->args->fence_fd = rknpu_fence_get_fd(job);
-		args->fence_fd = job->args->fence_fd;
 #else
 		LOG_ERROR(
 			"failed to use rknpu fence, please enable rknpu fence config!\n");
@@ -1065,10 +1066,23 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 
 		args->task_counter = job->args->task_counter;
 		ret = job->ret;
-		if (!ret)
-			rknpu_job_cleanup(job);
-		else
+		if (ret) {
 			rknpu_job_abort(job);
+			return ret;
+		}
+		/*
+		 * opi5: the out-fence's fd only for a job that ran. Installed
+		 * before, a failed job left an fd the caller never learned,
+		 * on a fence nothing signalled.
+		 */
+		if (job->fence) {
+			ret = rknpu_fence_get_fd(job);
+			if (ret >= 0) {
+				args->fence_fd = ret;
+				ret = 0;
+			}
+		}
+		rknpu_job_cleanup(job);
 	}
 
 	return ret;
