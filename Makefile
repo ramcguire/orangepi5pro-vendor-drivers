@@ -23,8 +23,7 @@ overlays := $(notdir $(basename $(dtbos)))
 # Overlays earlier versions installed: dpkg deletes their .dtbo, the maintainer scripts
 # their name in user_overlays.
 retired := rk3588s-orangepi-5-pro-npu
-# dkms/'s placeholders, and the user_overlays function in the maintainer scripts. control
-# adds epoch 1: versions before 1.0.0 were 6.18.x.y.
+# dkms/'s placeholders, and the user_overlays function in the maintainer scripts.
 fill = sed -e 's/@VERSION@/$(VERSION)/' -e 's/@PACKAGES@/$(PACKAGES)/' \
 	-e 's/@OVERLAYS@/$(overlays)/' -e 's/@RETIRED@/$(retired)/' \
 	-e '/^@USER_OVERLAYS@$$/{r dkms/debian/user-overlays.sh' -e 'd' -e '}'

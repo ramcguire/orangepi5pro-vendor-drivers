@@ -44,4 +44,6 @@ commit_parsers = [
 
 # The first release; later ones bump from the commits.
 [bump]
-initial_tag = "v1.0.0"
+initial_tag = "v0.1.0"
+# In 0.x a breaking change bumps the minor, like a feature.
+breaking_always_bump_major = false

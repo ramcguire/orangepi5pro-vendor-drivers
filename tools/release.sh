@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Releases, tagged vX.Y.Z (semver, from the commits since the last: feat bumps the minor,
-# a breaking change the major, anything else the patch):
+# a breaking change the major, or the minor in 0.x, anything else the patch):
 #
 #   tools/release.sh plan          # for release.yml: tag=<tag>, or tag= for none; why on stderr
 #   tools/release.sh check <tag>   # fails unless the tag is vX.Y.Z
