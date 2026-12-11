@@ -9,7 +9,7 @@
 # Each module carries $VERSION (default: version) as opi5_version. RGA_DEBUG_FS=1 keeps
 # RGA's debugfs.
 #
-# version: v1.2.3 gives 1.2.3, then +<n>.g<commit>[.dirty]; untagged 0+g<commit>, without
+# version: v1.2.3 gives 1.2.3, then +<n>.g<commit>[.dirty]; untagged 0+g<commit>[.dirty], without
 # git 0. $GIT_DESCRIBE stands in for git describe.
 #
 # check: on a throwaway arm64 system, install Armbian's headers from $ARMBIAN_APT (default
@@ -77,6 +77,7 @@ version() {
 		fi
 	elif commit=$(git -C "$here" -c safe.directory="$here" rev-parse --short=12 HEAD 2> /dev/null); then
 		version=0+g$commit
+		git -C "$here" -c safe.directory="$here" diff --quiet HEAD 2> /dev/null || version+=.dirty
 	else
 		version=0
 	fi
