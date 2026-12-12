@@ -9,7 +9,6 @@
 
 #include "rknpu_reset.h"
 
-#ifndef FPGA_PLATFORM
 static inline struct reset_control *rknpu_reset_control_get(struct device *dev,
 							    const char *name)
 {
@@ -23,11 +22,9 @@ static inline struct reset_control *rknpu_reset_control_get(struct device *dev,
 
 	return rst;
 }
-#endif
 
 int rknpu_reset_get(struct rknpu_device *rknpu_dev)
 {
-#ifndef FPGA_PLATFORM
 	int i = 0;
 	int num_srsts = 0;
 
@@ -56,12 +53,10 @@ int rknpu_reset_get(struct rknpu_device *rknpu_dev)
 	rknpu_dev->num_srsts = num_srsts;
 
 	return num_srsts;
-#endif
 
 	return 0;
 }
 
-#ifndef FPGA_PLATFORM
 static int rknpu_reset_assert(struct reset_control *rst)
 {
 	int ret = -EINVAL;
@@ -93,7 +88,6 @@ static int rknpu_reset_deassert(struct reset_control *rst)
 
 	return 0;
 }
-#endif
 
 /*
  * opi5: reset one of mainline's cores, the NPU on. The reset also clears
@@ -144,7 +138,6 @@ int rknpu_core_reset(struct rknpu_device *rknpu_dev, int core)
 
 int rknpu_soft_reset(struct rknpu_device *rknpu_dev)
 {
-#ifndef FPGA_PLATFORM
 	struct iommu_domain *domain = NULL;
 	struct rknpu_subcore_data *subcore_data = NULL;
 	int ret = 0, i = 0;
@@ -205,11 +198,7 @@ int rknpu_soft_reset(struct rknpu_device *rknpu_dev)
 done:
 	rknpu_dev->soft_reseting = false;
 
-	if (rknpu_dev->config->state_init != NULL)
-		rknpu_dev->config->state_init(rknpu_dev);
-
 	mutex_unlock(&rknpu_dev->reset_lock);
-#endif
 
 	return 0;
 }

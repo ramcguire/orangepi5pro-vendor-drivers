@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
-# The driver's config values are -D flags, set only here.
-ccflags-y += -DCONFIG_ROCKCHIP_RKNPU_DEBUG_FS
-ccflags-y += -DCONFIG_ROCKCHIP_RKNPU_FENCE
-ccflags-y += -DCONFIG_ROCKCHIP_RKNPU_DMA_HEAP
+# The vendor's config options are folded into the source: DMA_HEAP, FENCE and DEBUG_FS on.
 ccflags-y += -I$(src)/src/include
 ccflags-y += -I$(src)/src/include/compat
-ccflags-y += -include $(src)/src/include/compat/rknpu_build_config.h
 
 obj-m := rknpu.o
 rknpu-y := src/rknpu_drv.o src/rknpu_fence.o src/rknpu_job.o \
