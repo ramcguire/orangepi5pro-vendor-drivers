@@ -18,6 +18,8 @@ sudo apt install ./orangepi5pro-vendor-drivers.deb
 sudo reboot
 ```
 
+With a 6.18.* version of this package installed, `apt remove` that first.
+
 Or from a checkout:
 
 ```sh
@@ -46,40 +48,6 @@ To undo it: `dd if=/root/bootarea.img of="$dev" bs=32k skip=1 seek=1 count=511 c
 
 **Userspace.** FFmpeg built with rkmpp and librga for the codecs and RGA. NPU clients need `/dev/rknpu`, `/dev/dma_heap/system` and `librknnrt` 2.3.2 (2.3.0 times out every job). The udev rule `60-rockchip-vendor.rules` opens MPP and RGA to `video`, and the NPU and the `system` DMA heaps to `render` (not CMA, which any user could exhaust).
 
-## Layout
-
-- `drivers/`: `rk-vcodec` (MPP), `rga3` and `rknpu`, each a kernel module's sources. Its `Kbuild` defines its config values, and is the only place they're set. [`drivers/origins.txt`](drivers/origins.txt) pins the vendor commit each was imported from; each change since is a commit.
-- `dkms/`, `Makefile`: the package around them (`make deb`, `make install`): maintainer scripts, the boot check, the udev rule, the blacklist, and `overlays/`, the codec and RGA3 nodes.
-- `tests/`: `dkms-check.sh` (the package against Armbian's kernels), `kunit/` (in QEMU) and `abuse/` (for the board).
-- `uboot/`: Armbian's U-Boot with our patches.
-- `tools/`: the version and the report of new vendor commits.
-
-## Drivers
-
-**MPP** (`rk_vcodec.ko`), from Rockchip's `kernel` `develop-6.1` at `b4ef083dc0c3`: the request ABI (`rk-mpp.h`), the MPP service, RKVDEC2 with both cores and their CCU, RKVENC2 with both cores. Devfreq, OPP and IPA are compiled out, so the codecs run at fixed clocks. Changed here: runtime PM instead of the PMU idle hint; a CCU timeout of 120 ms, up from 106.7 ms, which 4K decodes hit; a core's probe defers until its CCU and core 0 are bound, as modules probe in any order; procfs read-only; the hardening below. `ROCKCHIP_MPP_PROC_FS` stays on: MPP only queries command support if `/proc/mpp_service/supports-cmd` exists.
-
-**Multi-RGA** (`rga3.ko`), from the same tree. Changed here: no unexported page-walk fallback, a fixed IOMMU fault handler and DMA segment size, `strscpy_pad` for 7.x, the hardening below. `ROCKCHIP_RGA_ASYNC` stays on: librga submits with `RGA_BLIT_ASYNC` and out-fences.
-
-**RKNPU** (`rknpu.ko`): [w568w/rknpu-module](https://github.com/w568w/rknpu-module) at `a8792fe6b633`, with [mack42/OrangePi5Pro](https://github.com/mack42/OrangePi5Pro)'s mainline port at `6798f7e8af4e` (memory ioctls, devfreq, multi-core, `/dev/rknpu`). It binds mainline's three `rockchip,rk3588-rknn-core` nodes as they are: core 0 is the NPU once cores 1 and 2 have bound, as its runtime PM suppliers, and their IOMMUs share core 0's domain. The NPU clock is looked up by name and starts at 800 MHz, and is parked at 200 MHz before power-off, as the PVT-PLL loses its setup and the next power-on hangs. Rate changes wait while the NPU is off. An IOMMU fault fails the job at once, and a fault or a timeout resets the core. debugfs is read-only, a client's imported buffers are freed when it closes, and the hardening below.
-
-**KUnit.** `mpp_kunit` covers the ABI, the command filter, request bounds, a full task's buffers and the CCU timeout; `rga_kunit` the request filter and one base address per buffer. `mise run kunit` builds them out of tree, with the drivers, against a mainline test kernel (`tests/kunit/kernel.config`: KASAN, UBSAN, lockdep, DMA API checks, the lockup and hung-task detectors) and runs them in QEMU. That kernel is never released.
-
-**Device tree.** `dkms/overlays/rk3588s-orangepi-5-pro-mpp.dts` adds the codec and RGA3 cores, their CCUs and IOMMUs, points `&rga` at the vendor RGA2 driver, disables the V4L2 decoders, and numbers the codec cores with aliases. Keep the node order, which numbers the cores. From 7.2 the RGA3 cores are mainline's nodes, which the overlay merges into. The NPU needs no overlay. `dkms-check` applies the overlay to Armbian's DTBs and checks each node's status and compatible, and which overlay nodes land on Armbian's, against `tests/merged-dt.txt`.
-
-## Build
-
-With Docker and [mise](https://mise.jdx.dev), on any OS (`mise tasks`):
-
-- `deb`: the package (`make deb`) into `out/`. Its version and file times come from git and the builder image is pinned, so a commit always builds the same file.
-- `dkms-check`: installs it against Armbian's headers packages (`package[=version]`, default the newest `current`), checks the build, that the modules it blacklists aren't built in, the overlay on the matching DTB, and its removal.
-- `kunit`: the test kernel, the drivers against it, and their KUnit suites in QEMU; results in `out/kunit/`.
-- `uboot`: Armbian's U-Boot with our patches, in Armbian's builder image, into `out/`. Arguments after `--` go to `compile.sh`.
-- `abuse-tests` (static arm64), `vendor-report`, `lint`, `shell`, `clean`.
-
-**CI.** `check.yml` runs on every push and every third day: lint; `kunit`; the U-Boot build; and `dkms-check` against Armbian's newest `current` and `edge` on apt and `current` on beta.armbian.com, where kernels land first. `current` on apt must pass; `edge`, and beta outside the schedule, only warn. A scheduled failure opens an issue, closed by the next pass, and the schedule also reports new vendor commits to the files `drivers/` imports (`tools/vendor-report.sh`). To release, push a tag `vX.Y.Z` on `main`: `build.yml` builds both packages and publishes them, with notes GitHub writes from the merged pull requests. Commits follow [Conventional Commits](https://www.conventionalcommits.org), checked by hk (`hk install` sets up the local hooks).
-
-**Updates.** On Tuesdays, Renovate opens one pull request moving Armbian's tag and the builder image together, and one for everything else (tooling, and the test kernel on 6.18.y).
-
 ## U-Boot
 
 Armbian's U-Boot 2025.10 for this board has `CONFIG_PCI_INIT_R`, so it trains the PCIe link to the YT6801 on every boot and leaves it up, with PERST# released and the slot powered, for Linux. On about half of the boots the YT6801 then doesn't train under Linux and Ethernet is missing. Switching the slot off before Linux fixes it; holding it in reset alone doesn't. The patches, in `uboot/userpatches/u-boot/v2025.10/board_orangepi5pro/`:
@@ -91,26 +59,20 @@ Armbian's U-Boot 2025.10 for this board has `CONFIG_PCI_INIT_R`, so it trains th
 
 With them, Ethernet came up on 14 of 14 boots, against 15 of 32 without. Armbian applies them only while its `BOOTPATCHDIR` for the board is `v2025.10`: the build fails if they weren't applied.
 
-## Hardening
-
-From reading the vendor code. Without these changes, any process with the devices (`video` and `render` with the udev rule, or a container) could corrupt kernel memory. All pass the abuse tests (`tests/abuse/`; each file's header says how to run it). If other userspace hits a check, the kernel log names it.
-
-- **MPP:** bounds checks were done in `int` (a 2 GB offset passed), register-table and RCB indices went unchecked, rkvenc2 arrays overran, and any fd was accepted as a session. Register indices from `MPP_CMD_INIT_TRANS_TABLE` and the decoder format from a user register were used unchecked, so the driver wrote IOVAs up to 256 KiB past a task. A task's 81st buffer was written past its 80-entry array.
-- **RKVENC2:** a register range wrapping 32 bits read registers into a 92-byte buffer until the MMIO mapping ended.
-- **RGA:** physical addresses were mapped as given, a kernel pointer was taken from userspace, and request ids and buffer handles were global, so one client could cancel or free another's.
-- **NPU:** userspace addresses were used as kernel pointers and task indices went unchecked; buffers are now the caller's own and reference-counted. Buffer handles were kernel addresses; they're now numbers counted per session. Any client could renice itself to -20 without `CAP_SYS_NICE`, and reset the NPU, change its bandwidth or clear its counters under the others' jobs; those are now ignored without `CAP_SYS_ADMIN`, though a job with a zero timeout still makes the driver reset the NPU. A job submitted without PC mode was freed while still queued, then run; a job was freed while still on its core after an IRQ with an unexpected status; non-blocking jobs raced their own timeout and completion and ran on cores powered off after the ioctl. Jobs without PC mode and non-blocking jobs are refused; librknnrt 2.3.2 submits neither.
-
-**Not fixed:**
-- Userspace programs the codec registers, so a client can make the hardware DMA anywhere in the shared IOMMU domain. This is a hardware design limit.
-
 ## Known limits
 
+- Userspace programs the codec registers, so any client with the devices can make the hardware DMA anywhere in the shared IOMMU domain. NPU clients also share one domain.
 - Fixed-clock codecs: the decoder runs at 786/594 MHz.
 - No 10-bit hardware encode. HDR goes to 8-bit through RGA, still tagged BT.2020/PQ.
 - RGA2 is untested: no workload has reached it.
 - Keep suspend off: on stock Armbian 6.18 the board hangs on resume, with or without these drivers, and the power button doesn't wake it. The drivers' system-sleep paths are untested.
 - An NPU client that keeps timing out can freeze the board with librknnrt 2.3.0. Use 2.3.2.
 - Don't write `on` to `/sys/devices/platform/fdab9000.iommu/power/control` while the NPU is off: the IOMMU would touch unpowered NPU cores.
+
+## More
+
+- [docs/drivers.md](docs/drivers.md): where each driver comes from, what was changed, and the hardening.
+- [docs/development.md](docs/development.md): the layout, building, CI and releasing.
 
 ## License
 
