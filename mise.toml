@@ -11,14 +11,14 @@ editorconfig-checker = "4.0.2"
 # Release notes (cliff.toml).
 git-cliff = "2.14.2"
 # The same version as hk.pkl's package URLs.
-hk = "2.15.0"
-shellcheck = "0.11.0"
+hk = "2.16.0"
+shellcheck = "0.12.0"
 
 [vars]
 # renovate: datasource=docker depName=ghcr.io/armbian/docker-armbian-build
 builder = "ghcr.io/armbian/docker-armbian-build:armbian-debian-trixie-latest@sha256:c9a58a2e4b82fbbccd7a2406202b423514e20dedcf66ab64930bbc7fc4a7861b"
 # renovate: datasource=docker depName=ghcr.io/renovatebot/renovate
-renovate = "ghcr.io/renovatebot/renovate:45.12.1@sha256:2b85a6298319d2e1261293e00cec9009cbf47915f69828219e7c87c1b861f8ce"
+renovate = "ghcr.io/renovatebot/renovate:45.30.6@sha256:2de826f08628bc0d4ee64e3e2ffdb18267f72165a215de68629303ccf9d0a216"
 # For dkms-check (arm64).
 # renovate: datasource=docker depName=debian
 debian = "debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"
