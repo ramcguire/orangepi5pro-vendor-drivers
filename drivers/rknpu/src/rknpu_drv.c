@@ -69,12 +69,12 @@
 #define NPU_MMU_DISABLED_POLL_TIMEOUT_US 20000
 
 static int bypass_irq_handler;
-module_param(bypass_irq_handler, int, 0644);
+module_param(bypass_irq_handler, int, 0444);
 MODULE_PARM_DESC(bypass_irq_handler,
 		 "bypass RKNPU irq handler if set it to 1, disabled by default");
 
 static int bypass_soft_reset;
-module_param(bypass_soft_reset, int, 0644);
+module_param(bypass_soft_reset, int, 0444);
 MODULE_PARM_DESC(bypass_soft_reset,
 		 "bypass RKNPU soft reset if set it to 1, disabled by default");
 
