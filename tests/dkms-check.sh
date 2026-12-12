@@ -124,10 +124,9 @@ for pkg in "${pkgs[@]}"; do
 	dtbs+=("$tmp/$pkg"/*.deb)
 done
 
-# A stand-in armbianEnv.txt as v6.18.65-3 leaves it, with another overlay, which the
-# package must keep, and the retired NPU overlay, which it must strip.
+# A stand-in armbianEnv.txt with another overlay, which the package must keep.
 mkdir -p /boot
-printf 'verbosity=1\nuser_overlays=other %s-mpp %s-npu\n' "$board_dt" "$board_dt" > /boot/armbianEnv.txt
+printf 'verbosity=1\nuser_overlays=other\n' > /boot/armbianEnv.txt
 v=$("$here/tools/version.sh")
 make -s -C "$here" deb OUT="$out" VERSION="$v" > /dev/null
 ours=$out/${name}_${v}_all.deb

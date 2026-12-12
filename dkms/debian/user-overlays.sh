@@ -1,15 +1,15 @@
 # shellcheck shell=sh
-# make deb puts this in postinst and prerm, which set env, overlays and retired, and read
+# make deb puts this in postinst and prerm, which set env and overlays, and read
 # changed.
 # shellcheck disable=SC2154,SC2034
 
-# user_overlays [overlay ...]: $env's user_overlays without ours or retired ones, then
+# user_overlays [overlay ...]: $env's user_overlays without ours, then
 # these. Another's stay. Sets changed, and leaves $env alone if the line stays the same.
 user_overlays() {
 	keep='' changed=''
 	line=$(sed -n 's/^user_overlays=//p' "$env")
 	for x in $line; do
-		case " $overlays $retired " in *" $x "*) ;; *) keep="$keep $x" ;; esac
+		case " $overlays " in *" $x "*) ;; *) keep="$keep $x" ;; esac
 	done
 	# Split, which also trims the spaces.
 	# shellcheck disable=SC2086
