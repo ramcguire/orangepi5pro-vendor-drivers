@@ -208,7 +208,7 @@ overlays=$(sed -n 's/^user_overlays=//p' /boot/armbianEnv.txt)
 apt-get remove -y -qq "$name" > "$check/remove.log" 2>&1 || { cat "$check/remove.log" >&2; status=1; }
 overlays=$(sed -n 's/^user_overlays=//p' /boot/armbianEnv.txt)
 [[ $overlays == other ]] || { status=1; echo "user_overlays after removal: $overlays"; }
-if dkms status | grep -qE "^($(IFS='|'; echo "${packages[*]}"))/"; then
+if grep -qE "^($(IFS='|'; echo "${packages[*]}"))/" <<< "$(dkms status)"; then
 	status=1
 	echo "$name: still in DKMS after removal"
 fi

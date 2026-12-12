@@ -10,7 +10,15 @@ The drivers are in [`drivers/`](drivers/), one directory per module. Each releas
 
 ## Use
 
-**Drivers.** On an Armbian `current` (or `edge`) install, keeping Armbian's kernel and its updates, `apt install` a [release](../../releases)'s `orangepi5pro-vendor-drivers_*.deb` and reboot. Or from a checkout:
+**Drivers.** On an Armbian `current` (or `edge`) install, keeping Armbian's kernel and its updates, install the latest [release](../../releases) and reboot:
+
+```sh
+curl -fLO https://github.com/ramcguire/orangepi5pro-vendor-drivers/releases/latest/download/orangepi5pro-vendor-drivers.deb
+sudo apt install ./orangepi5pro-vendor-drivers.deb
+sudo reboot
+```
+
+Or from a checkout:
 
 ```sh
 apt install git dkms device-tree-compiler linux-headers-current-rockchip64
@@ -44,7 +52,7 @@ To undo it: `dd if=/root/bootarea.img of="$dev" bs=32k skip=1 seek=1 count=511 c
 - `dkms/`, `Makefile`: the package around them (`make deb`, `make install`): maintainer scripts, the boot check, the udev rule, the blacklist, and `overlays/`, the codec and RGA3 nodes.
 - `tests/`: `dkms-check.sh` (the package against Armbian's kernels), `kunit/` (in QEMU) and `abuse/` (for the board).
 - `uboot/`: Armbian's U-Boot with our patches.
-- `tools/`: the version, the releases and the report of new vendor commits.
+- `tools/`: the version and the report of new vendor commits.
 
 ## Drivers
 
@@ -68,9 +76,9 @@ With Docker and [mise](https://mise.jdx.dev), on any OS (`mise tasks`):
 - `uboot`: Armbian's U-Boot with our patches, in Armbian's builder image, into `out/`. Arguments after `--` go to `compile.sh`.
 - `abuse-tests` (static arm64), `vendor-report`, `lint`, `shell`, `clean`.
 
-**CI.** `check.yml` runs on every push and every third day: lint; `kunit`; the U-Boot build; and `dkms-check` against Armbian's newest `current` and `edge` on apt and `current` on beta.armbian.com, where kernels land first. `current` on apt must pass; `edge`, and beta outside the schedule, only warn. A scheduled failure opens an issue, closed by the next pass, and the schedule also reports new vendor commits to the files `drivers/` imports (`tools/vendor-report.sh`). On `main`, `release.yml` releases when the package or U-Boot changed: `build.yml` builds both, then tags `vX.Y.Z` (semver from the commits: `feat` bumps the minor, a breaking change the major, or the minor in 0.x, anything else the patch) and publishes notes from the commits (`cliff.toml`). A tag pushed by hand releases too. Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org), checked by hk locally and `pr-title.yml`. `hk install` sets up the local hooks.
+**CI.** `check.yml` runs on every push and every third day: lint; `kunit`; the U-Boot build; and `dkms-check` against Armbian's newest `current` and `edge` on apt and `current` on beta.armbian.com, where kernels land first. `current` on apt must pass; `edge`, and beta outside the schedule, only warn. A scheduled failure opens an issue, closed by the next pass, and the schedule also reports new vendor commits to the files `drivers/` imports (`tools/vendor-report.sh`). To release, push a tag `vX.Y.Z` on `main`: `build.yml` builds both packages and publishes them, with notes GitHub writes from the merged pull requests. Commits follow [Conventional Commits](https://www.conventionalcommits.org), checked by hk (`hk install` sets up the local hooks).
 
-**Updates.** On Tuesdays, Renovate opens one pull request moving Armbian's tag and the builder image together, which releases, and one for everything else (tooling, and the test kernel on 6.18.y), which doesn't.
+**Updates.** On Tuesdays, Renovate opens one pull request moving Armbian's tag and the builder image together, and one for everything else (tooling, and the test kernel on 6.18.y).
 
 ## U-Boot
 
