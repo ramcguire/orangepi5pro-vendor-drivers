@@ -9,7 +9,7 @@
     {
       "description": "A `# renovate:` line, then NAME=value, then an optional NAME_COMMIT=<sha> digest line",
       "customType": "regex",
-      "managerFilePatterns": ["/^build\\.sh$/", "/^tools/lib\\.sh$/"],
+      "managerFilePatterns": ["/^uboot/build\\.sh$/", "/^tests/kunit/kunit\\.sh$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: packageName=(?<packageName>\\S+))?\\n[^\\n=]*=(?:tag:)?(?<currentValue>\\S+)(?:\\n[A-Z_]+_COMMIT=(?<currentDigest>[0-9a-f]{40}))?"
       ]
@@ -37,7 +37,7 @@
   ],
   "packageRules": [
     {
-      "description": "Everything that doesn't change the packages (GitHub Actions, mise's tools, hk's Pkl package, Renovate's image, the test kernel): one pull request. Merging it doesn't release. Listed first, so the group below takes its dependencies out.",
+      "description": "Everything that doesn't change the packages (GitHub Actions, mise's tools, hk's Pkl package, the test kernel): one pull request. Merging it doesn't release. Listed first, so the group below takes its dependencies out.",
       "matchPackageNames": ["*"],
       "groupName": "tooling"
     },

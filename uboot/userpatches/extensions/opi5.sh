@@ -10,6 +10,6 @@ function pre_config_uboot_target__opi5_check_patches() {
 	grep -q '^static int rockchip_pcie_remove(' drivers/pci/pcie_dw_rockchip.c &&
 		[[ -f arch/arm/dts/rk3588s-orangepi-5-pro-u-boot.dtsi ]] ||
 		exit_with_error "opi5: U-Boot ${BOOTBRANCH} lacks our patches" \
-			"move userpatches/u-boot/ to Armbian's BOOTPATCHDIR (${BOOTPATCHDIR})"
+			"move uboot/userpatches/u-boot/ to Armbian's BOOTPATCHDIR (${BOOTPATCHDIR})"
 	display_alert "opi5" "U-Boot PCIe power-off patches applied" "info"
 }

@@ -1,5 +1,5 @@
 /* Bad requests the NPU driver must refuse without touching memory.
- * Build with tests/Makefile, then run on the board as root: ./rknpu-abuse
+ * Build with tests/abuse/Makefile, then run on the board as root: ./rknpu-abuse
  * Never run it against an unhardened rknpu: case 2 dereferences a wild pointer there.
  * Cases 22-31 make the cores fault or time out, which the driver reports and recovers from
  * by resetting the core. */

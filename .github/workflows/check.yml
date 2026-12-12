@@ -26,13 +26,9 @@ jobs:
 
       - run: mise run lint
 
-  # The drivers' KUnit tests and the kernel's debug checks on the test kernel, whose tree
-  # also regenerates the overlays.
+  # The drivers' KUnit tests and the kernel's debug checks on the test kernel.
   kunit:
     runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-      actions: write # Deletes superseded caches.
     env:
       # A host path, not a volume, so actions/cache can keep ccache.
       OPI5_WORK_VOLUME: ${{ github.workspace }}/work
@@ -47,7 +43,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/test-kernel/ccache
-          key: kunit-${{ hashFiles('tools/lib.sh', 'tools/test-kernel.config', 'drivers/**', 'dkms/**') }}
+          key: kunit-${{ hashFiles('tests/kunit/**', 'drivers/**', 'dkms/**') }}
           restore-keys: kunit-
 
       - name: KUnit
@@ -56,21 +52,13 @@ jobs:
       # Only main saves: a pull request's caches are its own, and would only crowd out
       # main's under the repository's limit.
       - if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        uses: ./.github/actions/save-cache
+        run: sudo chown -R "$(id -u):$(id -g)" work/test-kernel/ccache
+
+      - if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/test-kernel/ccache
           key: ${{ steps.cache.outputs.cache-primary-key }}
-          prefix: kunit-
-          owned: work/test-kernel/ccache
-
-      - name: Committed overlays
-        run: |
-          mise run overlays
-          if [[ -n $(git status --porcelain -- overlays) ]]; then
-            git status --short -- overlays
-            echo "::error::overlays/ differs from dt/: run mise run overlays and commit it"
-            exit 1
-          fi
 
   # The package against Armbian's newest headers and DTB: on apt, and on beta, where they
   # land before apt. Edge, and beta outside the schedule, only warn.
@@ -113,7 +101,7 @@ jobs:
 
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
 
-      - run: mise run build
+      - run: mise run uboot
 
   # New vendor commits to the files we import, in the run's summary.
   vendor:

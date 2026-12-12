@@ -38,7 +38,7 @@ jobs:
 
       # Armbian's U-Boot with our patches.
       - name: U-Boot
-        run: mise run build
+        run: mise run uboot
 
       # Versioned from the tag.
       - name: DKMS package
@@ -48,8 +48,7 @@ jobs:
 
       - name: Checksums
         run: |
-          cp udev/*.rules out/
-          (cd out && sha256sum linux-u-boot-*.deb orangepi5pro-vendor-drivers_*.deb ./*.rules > SHA256SUMS && cat SHA256SUMS)
+          (cd out && sha256sum linux-u-boot-*.deb orangepi5pro-vendor-drivers_*.deb > SHA256SUMS && cat SHA256SUMS)
 
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -92,4 +91,4 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "$TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            out/linux-u-boot-*.deb out/orangepi5pro-vendor-drivers_*.deb out/*.rules out/SHA256SUMS
+            out/linux-u-boot-*.deb out/orangepi5pro-vendor-drivers_*.deb out/SHA256SUMS

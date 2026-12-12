@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # KUnit and the kernel's debug checks for drivers/, on a test kernel in QEMU:
 #
-#   tools/kunit.sh [dir]   # dir defaults to work/test-kernel
+#   tests/kunit/kunit.sh [dir]   # dir defaults to work/test-kernel
 #
-# Builds mainline $test_kernel (tools/lib.sh) in dir for QEMU's virt machine: arm64's
-# virtconfig plus tools/test-kernel.config (KUnit, KASAN, UBSAN, lockdep, DMA API checks,
+# Builds mainline $test_kernel in dir for QEMU's virt machine: arm64's
+# virtconfig plus kernel.config (KUnit, KASAN, UBSAN, lockdep, DMA API checks,
 # the lockup and hung-task detectors). Never released. Then the package's sources with their
 # KUnit tests, out of tree against it, which fails on a symbol the kernel lacks. Boots it with
-# an initramfs of the test modules, their dependencies, and tools/kunit-init.c as /init,
+# an initramfs of the test modules, their dependencies, and init.c as /init,
 # which loads them (KUnit runs a module's suites as it loads) and prints the results. Fails
 # unless every module loads, each reports a suite, no test fails, and the kernel logs no BUG,
 # Oops, panic, or KASAN, UBSAN, lockdep or DMA-API report. Logs and results go to
@@ -15,12 +15,17 @@
 set -euo pipefail
 
 # shellcheck source=tools/lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../../tools/lib.sh"
+# Mainline, on the line Armbian's current builds.
+# renovate: datasource=git-tags depName=linux packageName=https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+test_kernel=v6.18.67
+cross=
+[[ $(uname -m) == aarch64 ]] || cross=aarch64-linux-gnu-
 dir=${1:-$here/work/test-kernel}
 ver=${test_kernel#v}
 src=$dir/linux-$ver
 build=$dir/build
-fragment=$here/tools/test-kernel.config
+fragment=$here/tests/kunit/kernel.config
 results=$out/kunit
 timeout=${KUNIT_TIMEOUT:-900}
 
@@ -32,7 +37,13 @@ for tool in qemu-system-aarch64 cpio depmod; do
 	break
 done
 
-test_kernel_src "$dir" > /dev/null
+if [[ ! -f $src/Makefile ]]; then
+	mkdir -p "$dir"
+	rm -rf "$dir"/linux-*
+	echo "downloading linux-$ver"
+	curl -fsSL --retry 5 --retry-all-errors "https://cdn.kernel.org/pub/linux/kernel/v${ver%%.*}.x/linux-$ver.tar.xz" |
+		tar -xJ -C "$dir"
+fi
 # Its own, which CI caches.
 export CCACHE_DIR=$dir/ccache
 mkdir -p "$CCACHE_DIR"
@@ -68,11 +79,11 @@ echo "building linux-$ver"
 release=$("${mk[@]}" -s kernelrelease)
 
 # Our copy of a header headers packages lack.
-diff "$src/drivers/devfreq/governor.h" "$here/dkms/rknpu/governor.h" ||
-	die "dkms/rknpu/governor.h differs from linux-$ver's; copy it"
+diff "$src/drivers/devfreq/governor.h" "$here/drivers/rknpu/src/include/compat/linux/governor.h" ||
+	die "drivers/rknpu/src/include/compat/linux/governor.h differs from linux-$ver's; copy it"
 
 # The package's sources, plus the tests it leaves out.
-"$here/tools/dkms.sh" src "$dir/src" > /dev/null
+make -s -C "$here" src OUT="$dir"
 for pkg in "${packages[@]}"; do
 	for f in "$here/drivers/$pkg"/*_kunit.c; do
 		[[ ! -f $f ]] || cp "$f" "$dir/src/$pkg/"
@@ -111,7 +122,7 @@ for m in "${order[@]}"; do
 	cp "$moddir/$m" "$root/lib/modules/$m"
 	echo "/lib/modules/$m"
 done > "$root/modules"
-"${cross}gcc" -O2 -Wall -Wextra -Werror -static -o "$root/init" "$here/tools/kunit-init.c"
+"${cross}gcc" -O2 -Wall -Wextra -Werror -static -o "$root/init" "$here/tests/kunit/init.c"
 (cd "$root" && find . | cpio -o -H newc --quiet --owner 0:0) | gzip -1 > "$dir/initramfs.gz"
 echo "$release: ${#tests[@]} test modules (${#order[@]} modules with their dependencies)"
 

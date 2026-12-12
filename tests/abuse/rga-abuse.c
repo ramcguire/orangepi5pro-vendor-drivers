@@ -1,6 +1,6 @@
 /* Requests the RGA driver must refuse: physical addresses, kernel pointers, and other
  * clients' requests and buffers. Starts no RGA job.
- * Build with tests/Makefile, then run on the board as root with CAP_SYS_RAWIO dropped:
+ * Build with tests/abuse/Makefile, then run on the board as root with CAP_SYS_RAWIO dropped:
  *   setpriv --bounding-set=-sys_rawio --inh-caps=-sys_rawio ./rga-abuse
  * Against Rockchip's unhardened driver, cases 2-5 drop references other clients or jobs hold,
  * case 6 makes the kernel use a made-up address as a struct dma_buf (an oops at best), and

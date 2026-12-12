@@ -7,8 +7,8 @@
 #   tools/release.sh notes <tag>   # the release notes, in Markdown (git-cliff with cliff.toml)
 #
 # A release is due when what the packages are built from changed since the last one: the
-# DKMS package (drivers/, dkms/, its overlays, udev rule and scripts), or U-Boot (userpatches/,
-# build.sh's Armbian pin, mise.toml's builder image).
+# DKMS package (drivers/, dkms/, the Makefile), or U-Boot (uboot/, mise.toml's builder
+# image).
 set -euo pipefail
 # shellcheck source=tools/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -20,7 +20,7 @@ plan() {
 	last=$(git tag --merged HEAD --list 'v*' --sort=-v:refname | grep -E -m1 "$semver" || true)
 	if [[ -z $last ]]; then
 		why="no release yet"
-	elif ! git diff --quiet "$last" HEAD -- drivers dkms udev overlays Makefile tools/dkms.sh tools/lib.sh userpatches build.sh; then
+	elif ! git diff --quiet "$last" HEAD -- drivers dkms Makefile tools/version.sh uboot; then
 		why="the DKMS package or U-Boot changed since $last"
 	elif git diff "$last" HEAD -- mise.toml | grep -q '^[-+]builder = '; then
 		why="the builder image changed since $last"
@@ -49,7 +49,7 @@ notes() {
 	local tag=${1:?usage: release.sh notes <tag>}
 	local -a range=(--unreleased --tag "$tag")
 	if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then range=(--current); fi
-	ARMBIAN_TAG=$armbian_tag git cliff --config cliff.toml "${range[@]}"
+	ARMBIAN_TAG=$(sed -n 's/^ARMBIAN_TAG=//p' uboot/build.sh) git cliff --config cliff.toml "${range[@]}"
 }
 
 cmd=${1:-}

@@ -1,4 +1,4 @@
-/* The /init of tools/kunit.sh's initramfs: load the modules listed in /modules in order,
+/* The /init of kunit.sh's initramfs: load the modules listed in /modules in order,
  * print each KUnit suite's results from debugfs, power off. Static, so the initramfs
  * needs nothing else. Lines for kunit.sh start with "kunit-init: ". */
 #include <dirent.h>
