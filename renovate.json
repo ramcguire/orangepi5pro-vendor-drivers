@@ -2,7 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "semanticCommits": "enabled",
-  "description": "Each pull request runs check.yml, and each merge that changes the packages releases, so updates come in two grouped pull requests (packageRules), majors included, rebased only on conflicts rather than on every push to main.",
+  "description": "Each pull request runs check.yml, so updates come in two grouped pull requests (packageRules), majors included, rebased only on conflicts rather than on every push to main.",
   "rebaseWhen": "conflicted",
   "separateMajorMinor": false,
   "customManagers": [
@@ -37,7 +37,7 @@
   ],
   "packageRules": [
     {
-      "description": "Everything that doesn't change the packages (GitHub Actions, mise's tools, hk's Pkl package, the test kernel): one pull request. Merging it doesn't release. Listed first, so the group below takes its dependencies out.",
+      "description": "Everything that doesn't change the packages (GitHub Actions, mise's tools, hk's Pkl package, the test kernel): one pull request. Listed first, so the group below takes its dependencies out.",
       "matchPackageNames": ["*"],
       "groupName": "tooling"
     },
@@ -52,7 +52,7 @@
       "versioning": "regex:^v(?<major>6)\\.(?<minor>18)\\.(?<patch>\\d+)$"
     },
     {
-      "description": "What U-Boot is built from, in one pull request, so the merge releases once (release.yml): Armbian's tag and the builder image, whose -latest digest moves most days. check.yml builds U-Boot with our patches on it. Opened on Tuesdays, after Armbian's Monday tag, for at most one release a week.",
+      "description": "What U-Boot is built from, in one pull request: Armbian's tag and the builder image, whose -latest digest moves most days. check.yml builds U-Boot with our patches on it. Opened on Tuesdays, after Armbian's Monday tag.",
       "matchDepNames": ["armbian/build", "ghcr.io/armbian/docker-armbian-build"],
       "groupName": "Armbian",
       "schedule": ["* * * * 2"]
