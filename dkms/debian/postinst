@@ -5,8 +5,6 @@ set -e
 env=/boot/armbianEnv.txt
 packages="@PACKAGES@"
 overlays="@OVERLAYS@"
-# shellcheck disable=SC2034 # user_overlays reads it.
-retired="@RETIRED@"
 @USER_OVERLAYS@
 
 if [ "$1" = configure ]; then

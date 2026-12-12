@@ -27,12 +27,9 @@ root := $(abspath $(OUT))/deb
 deb := $(abspath $(OUT))/$(NAME)_$(VERSION)_all.deb
 dtbos := $(patsubst dkms/overlays/%.dts,$(OUT)/dtbo/%.dtbo,$(wildcard dkms/overlays/*.dts))
 overlays := $(notdir $(basename $(dtbos)))
-# Overlays earlier versions installed: dpkg deletes their .dtbo, the maintainer scripts
-# their name in user_overlays.
-retired := rk3588s-orangepi-5-pro-npu
 # dkms/'s placeholders, and the user_overlays function in the maintainer scripts.
 fill = sed -e 's/@VERSION@/$(VERSION)/' -e 's/@PACKAGES@/$(PACKAGES)/' \
-	-e 's/@OVERLAYS@/$(overlays)/' -e 's/@RETIRED@/$(retired)/' \
+	-e 's/@OVERLAYS@/$(overlays)/' \
 	-e '/^@USER_OVERLAYS@$$/{r dkms/debian/user-overlays.sh' -e 'd' -e '}'
 
 .PHONY: all src deb install uninstall
