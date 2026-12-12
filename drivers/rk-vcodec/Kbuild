@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+# The driver's config values are -D flags, set only here.
+ccflags-y += -DCONFIG_ROCKCHIP_MPP_SERVICE_MODULE=1
+# On: MPP only queries command support if /proc/mpp_service/supports-cmd exists.
+ccflags-y += -DCONFIG_ROCKCHIP_MPP_PROC_FS=1
+ccflags-y += -DCONFIG_ROCKCHIP_MPP_RKVDEC2=1
+ccflags-y += -DCONFIG_ROCKCHIP_MPP_RKVENC2=1
+ccflags-y += -I$(src)/include
+# The vendor commit, which userspace reads as the driver's version.
+ccflags-y += -DMPP_VERSION=\"b4ef083dc0c3608e744deabb43dc6b781aadbe6e\"
+
+obj-m := rk_vcodec.o
+rk_vcodec-y := mpp_service.o mpp_common.o mpp_iommu.o mpp_rkvdec2.o mpp_rkvdec2_link.o \
+	mpp_rkvenc2.o opi5_version.o
+
+# Only tests/kunit/kunit.sh builds the tests; the package leaves them out.
+obj-$(if $(OPI5_KUNIT),m) += mpp_kunit.o

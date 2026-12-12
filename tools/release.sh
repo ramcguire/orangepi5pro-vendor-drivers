@@ -1,26 +1,27 @@
 #!/usr/bin/env bash
-# Releases, tagged v<kernel>-<n> (n counts from 1 for each kernel):
+# Releases, tagged vX.Y.Z (semver, from the commits since the last: feat bumps the minor,
+# a breaking change the major, or the minor in 0.x, anything else the patch):
 #
 #   tools/release.sh plan          # for release.yml: tag=<tag>, or tag= for none; why on stderr
-#   tools/release.sh check <tag>   # fails unless the tag matches the pinned kernel
+#   tools/release.sh check <tag>   # fails unless the tag is vX.Y.Z
 #   tools/release.sh notes <tag>   # the release notes, in Markdown (git-cliff with cliff.toml)
 #
-# A release is due when what the packages are built from changed since the last one:
-# userpatches/, build.sh (Armbian's pin), the DKMS package's own files and scripts, or
-# mise.toml's builder image (the compiler).
+# A release is due when what the packages are built from changed since the last one: the
+# DKMS package (drivers/, dkms/, the Makefile), or U-Boot (uboot/, mise.toml's builder
+# image).
 set -euo pipefail
 # shellcheck source=tools/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$here"
-[[ -n $kernel ]] || die "no kernel tag in ${conf#"$here"/}"
+semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 
 plan() {
-	local last why max tag
-	last=$(git describe --tags --abbrev=0 --match 'v[0-9]*-[0-9]*' HEAD 2> /dev/null || true)
+	local last why tag
+	last=$(git tag --merged HEAD --list 'v*' --sort=-v:refname | grep -E -m1 "$semver" || true)
 	if [[ -z $last ]]; then
 		why="no release yet"
-	elif ! git diff --quiet "$last" HEAD -- userpatches build.sh Makefile dkms udev overlays tools/dkms.sh tools/lib.sh; then
-		why="userpatches/, build.sh or the DKMS package changed since $last"
+	elif ! git diff --quiet "$last" HEAD -- drivers dkms Makefile tools/version.sh uboot; then
+		why="the DKMS package or U-Boot changed since $last"
 	elif git diff "$last" HEAD -- mise.toml | grep -q '^[-+]builder = '; then
 		why="the builder image changed since $last"
 	else
@@ -28,17 +29,19 @@ plan() {
 		echo "tag="
 		return
 	fi
-	# Every tag counts, merged or not, so a number is never reused.
-	max=$(git tag --list "v$kernel-*" | sed -n "s/^v${kernel//./\\.}-\([0-9][0-9]*\)$/\1/p" | sort -n | tail -n 1)
-	tag=v$kernel-$((${max:-0} + 1))
+	tag=$(git cliff --config cliff.toml --bumped-version 2> /dev/null)
+	[[ $tag =~ $semver ]] || die "git cliff gave no version: $tag"
+	# Commits the notes leave out (refactor, build) don't bump it.
+	if [[ $tag == "$last" ]]; then
+		tag=v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))
+	fi
 	echo "release $tag: $why" >&2
 	echo "tag=$tag"
 }
 
 check() {
 	local tag=${1:?usage: release.sh check <tag>}
-	[[ $tag == "v$kernel-"* && ${tag#"v$kernel-"} =~ ^[1-9][0-9]*$ ]] ||
-		die "tag $tag doesn't match the pinned kernel: expected v$kernel-<n>"
+	[[ $tag =~ $semver ]] || die "tag $tag isn't vX.Y.Z"
 }
 
 # A pushed tag is on HEAD already; release.yml's isn't yet.
@@ -46,7 +49,7 @@ notes() {
 	local tag=${1:?usage: release.sh notes <tag>}
 	local -a range=(--unreleased --tag "$tag")
 	if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then range=(--current); fi
-	KERNEL=$kernel ARMBIAN_TAG=$armbian_tag git cliff --config cliff.toml "${range[@]}"
+	ARMBIAN_TAG=$(sed -n 's/^ARMBIAN_TAG=//p' uboot/build.sh) git cliff --config cliff.toml "${range[@]}"
 }
 
 cmd=${1:-}
@@ -55,5 +58,5 @@ case $cmd in
 plan) plan ;;
 check) check "$@" ;;
 notes) notes "$@" ;;
-*) sed -n '2,6p' "$0" >&2; exit 2 ;;
+*) sed -n '2,8p' "$0" >&2; exit 2 ;;
 esac

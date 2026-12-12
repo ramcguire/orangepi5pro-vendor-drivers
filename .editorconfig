@@ -12,7 +12,7 @@ indent_size = 2
 [*.{sh,conf}]
 indent_style = tab
 
-# Kernel style, as the drivers they test.
+# Kernel style.
 [*.{c,h}]
 indent_style = tab
 
@@ -21,7 +21,6 @@ indent_style = tab
 
 [*.{dts,dtsi}]
 indent_style = tab
-trim_trailing_whitespace = false
 
 # Patches are byte-exact.
 [*.patch]
@@ -34,7 +33,7 @@ indent_size = unset
 
 # Shell without a .sh name: the maintainer scripts, the check and its hook. control continues
 # lines with one space.
-[{dkms/debian/{postinst,prerm},dkms/check.in,dkms/kernel-hook}]
+[{dkms/debian/{preinst,postinst,prerm},dkms/check.in,dkms/kernel-hook}]
 indent_style = tab
 
 [dkms/debian/control]

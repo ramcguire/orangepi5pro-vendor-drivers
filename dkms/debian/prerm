@@ -2,8 +2,8 @@
 set -e
 env=/boot/armbianEnv.txt
 packages="@PACKAGES@"
-# shellcheck disable=SC2034 # user_overlays reads it.
-overlays="@OVERLAYS@"
+# shellcheck disable=SC2034 # user_overlays reads them.
+overlays="@OVERLAYS@" retired="@RETIRED@"
 @USER_OVERLAYS@
 
 case "$1" in

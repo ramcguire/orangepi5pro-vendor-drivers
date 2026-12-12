@@ -17,8 +17,6 @@ shellcheck = "0.11.0"
 [vars]
 # renovate: datasource=docker depName=ghcr.io/armbian/docker-armbian-build
 builder = "ghcr.io/armbian/docker-armbian-build:armbian-debian-trixie-latest@sha256:c9a58a2e4b82fbbccd7a2406202b423514e20dedcf66ab64930bbc7fc4a7861b"
-# renovate: datasource=docker depName=ghcr.io/renovatebot/renovate
-renovate = "ghcr.io/renovatebot/renovate:45.12.1@sha256:2b85a6298319d2e1261293e00cec9009cbf47915f69828219e7c87c1b861f8ce"
 # For dkms-check (arm64).
 # renovate: datasource=docker depName=debian
 debian = "debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"
@@ -30,8 +28,7 @@ docker run --rm \
 --mount "type=bind,source={{config_root}},target=/src" \
 --env OUT_DIR=/src/out \
 --env GIT_DESCRIBE \
---env ARMBIAN_APT \
---env KERNEL_GIT\
+--env ARMBIAN_APT\
 """
 # Armbian's builder image, with the volumes.
 # /opi5/armbian, not /armbian: the image has files there, which Docker would copy into
@@ -53,70 +50,42 @@ armbian = """\
 "--env=GIT_CONFIG_VALUE_0=*"\
 """
 
-[tasks.build]
-description = "Build the kernel packages into out/ (Armbian in its builder image, with ccache)"
-run = "{{vars.armbian}} {{vars.builder}} ./build.sh ENABLE_EXTENSIONS=ccache"
-
-[tasks.modules]
-description = "Build only rk_vcodec.ko, rga3.ko, rknpu.ko, their KUnit tests and the board DTB into out/drivers/"
-run = "{{vars.armbian}} {{vars.builder}} tools/kernel.sh modules /work/kernel /work/build"
+[tasks.uboot]
+description = "Build Armbian's U-Boot package with our patches into out/ (Armbian in its builder image)"
+run = "{{vars.armbian}} {{vars.builder}} uboot/build.sh"
 
 [tasks.deb]
-description = "The drivers-only package (make deb) into out/"
-run = "{{vars.armbian}} {{vars.builder}} -c \"make deb && chown -R --reference=. out/dtbo out/*.deb\""
-
-[tasks.overlays]
-description = "Overlays into overlays/ (committed) and out/overlays/, checked against our DTB; arguments are stock DTBs to apply them to"
-run = "{{vars.armbian}} {{vars.builder}} tools/overlays.sh /work/kernel"
+description = "The DKMS package (make deb) into out/"
+run = "{{vars.armbian}} {{vars.builder}} -c \"make deb && chown -R --reference=. out/src out/dtbo out/*.deb\""
 
 [tasks.dkms-check]
-description = "Install the drivers-only package against Armbian's headers and DTB packages; arguments are package[=version]"
-run = "{{vars.docker}} --platform linux/arm64 {{vars.debian}} tools/dkms.sh check"
-
-[tasks.check]
-description = "Apply all patches with Armbian's patcher, compile the drivers and DTB from that tree, and check the DKMS sources and overlays/ against it"
-run = [
-  "{{vars.armbian}} {{vars.builder}} tools/kernel.sh patch /work/check",
-  "{{vars.armbian}} --env OUT_DIR=/work/check-out {{vars.builder}} tools/kernel.sh modules /work/check /work/check-build",
-  "{{vars.armbian}} {{vars.builder}} -c \"tools/dkms.sh src /src/out/src --against /work/check && tools/overlays.sh /work/check\"",
-]
-
-[tasks.bump-report]
-description = "Markdown report on the last check: Armbian patches failed or next to ours, new vendor source commits, config drift (tools/bump-report.sh)"
-run = "{{vars.armbian}} {{vars.builder}} tools/bump-report.sh /work/check-build"
+description = "Install the package against Armbian's headers and DTB packages; arguments are package[=version]"
+run = "{{vars.docker}} --platform linux/arm64 {{vars.debian}} tests/dkms-check.sh"
 
 [tasks.kunit]
-description = "Run the built kernel package's KUnit suites in QEMU (tools/kunit.sh); results in out/kunit/"
-run = "{{vars.armbian}} {{vars.builder}} tools/kunit.sh"
+description = "Build the test kernel and drivers/ against it, and run their KUnit suites and its debug checks in QEMU (tests/kunit/kunit.sh); results in out/kunit/"
+run = "{{vars.armbian}} {{vars.builder}} tests/kunit/kunit.sh /work/test-kernel"
 
-[tasks.tests]
-description = "Build the abuse tests (tests/*.c) as static arm64 binaries into out/tests/"
+[tasks.vendor-report]
+description = "Markdown report of new vendor commits to the files drivers/ imports, since drivers/origins.txt's pins"
+run = "{{vars.docker}} {{vars.builder}} tools/vendor-report.sh"
+
+[tasks.abuse-tests]
+description = "Build the abuse tests (tests/abuse/) as static arm64 binaries into out/tests/"
 # Skipped while out/tests/ is newer than the sources, so no container starts.
-sources = ["tests/*.c", "tests/Makefile"]
+sources = ["tests/abuse/*"]
 outputs = ["out/tests/*"]
 # The chown: make runs as root in the container.
-run = "{{vars.armbian}} {{vars.builder}} -c \"make -C tests && chown -R --reference=. out/tests\""
-
-[tasks.queue-import]
-description = "Import the patches as commits in the opi5-work volume, from Armbian's patcher (tools/kernel.sh queue)"
-run = "{{vars.armbian}} {{vars.builder}} tools/kernel.sh queue import /work/kernel"
-
-[tasks.queue-export]
-description = "Write the queue's commits back to userpatches/ (tools/kernel.sh queue)"
-run = "{{vars.armbian}} {{vars.builder}} tools/kernel.sh queue export /work/kernel"
+run = "{{vars.armbian}} {{vars.builder}} -c \"make -C tests/abuse && chown -R --reference=. out/tests\""
 
 [tasks.shell]
-description = "A shell in the builder image: the repository in /src, the queue in /work/kernel"
+description = "A shell in the builder image: the repository in /src, the test kernel in /work/test-kernel"
 run = "{{vars.armbian}} --interactive --tty {{vars.builder}}"
 
 [tasks.lint]
 description = "hk's checks (hk.pkl) on every file: shellcheck, actionlint, executable bits, .editorconfig"
 run = "hk check --all"
 
-[tasks.renovate-check]
-description = "Validate renovate.json (in Renovate's image)"
-run = "docker run --rm --mount \"type=bind,source={{config_root}},target=/src,readonly\" --workdir /src --entrypoint renovate-config-validator {{vars.renovate}} --strict"
-
 [tasks.clean]
-description = "Delete the opi5-armbian and opi5-work volumes (caches, checkouts, queue)"
+description = "Delete the opi5-armbian and opi5-work volumes (Armbian's checkout and caches, the test kernel)"
 run = "docker volume rm opi5-armbian opi5-work"

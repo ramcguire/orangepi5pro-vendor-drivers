@@ -1,18 +1,13 @@
-# Builds the packages and runs KUnit. With a tag v<kernel>-<n> (e.g. v6.18.63-1), also
-# publishes a release: the tag release.yml picked, which creates it, or one pushed by hand.
+# Builds the DKMS package and U-Boot. With a tag vX.Y.Z, also publishes a release: the tag
+# release.yml picked, which creates it, or one pushed by hand.
 name: Build
 
 on:
   workflow_dispatch:
-    inputs:
-      debug:
-        description: Debug kernel (OPI5_DEBUG=yes), for KUnit and board tests; never released
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       tag:
-        description: The release tag to create, v<kernel>-<n>
+        description: The release tag to create, vX.Y.Z
         type: string
         required: true
   push:
@@ -26,91 +21,48 @@ concurrency:
 
 env:
   MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-  # A host path, not a volume, so actions/cache can keep ccache.
-  OPI5_ARMBIAN_VOLUME: ${{ github.workspace }}/work/armbian
-  KERNEL_GIT: shallow
   TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
 
 jobs:
   build:
     runs-on: ubuntu-26.04
-    timeout-minutes: 360
-    permissions:
-      contents: read
-      actions: write # Deletes superseded caches.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check the tag against the kernel pin
+      - name: Check the tag
         if: env.TAG != ''
         run: tools/release.sh check "$TAG"
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-
-      # The newest ccache from main. Saved below, once the build passes; check.yml's
-      # schedule restores it too, so it outlives GitHub's 7 days unused.
-      - name: Restore ccache
-        id: ccache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/armbian/cache/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-
-
-      # Armbian runs make under `env -i`, so the limit goes in ccache.conf.
-      - name: Limit ccache
-        run: |
-          mkdir -p work/armbian/cache/ccache
-          echo "max_size = 3G" > work/armbian/cache/ccache/ccache.conf
-
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
 
-      - name: Build
-        id: build
-        run: mise run build -- SHOW_CCACHE=yes ${{ inputs.debug && 'OPI5_DEBUG=yes' || '' }}
+      # Armbian's U-Boot with our patches.
+      - name: U-Boot
+        run: mise run uboot
 
-      # Only main saves (a tag's caches are its own), and before KUnit, which doesn't
-      # change it.
-      - if: steps.build.outcome == 'success' && github.ref == 'refs/heads/main' && !inputs.debug
-        uses: ./.github/actions/save-cache
-        with:
-          path: work/armbian/cache/ccache
-          key: ${{ steps.ccache.outputs.cache-primary-key }}
-          prefix: ccache-
-          owned: work/armbian/cache/ccache
-
-      # Boots the package's kernel in QEMU; the logs go into the uploaded out/kunit/.
-      - name: KUnit
-        run: mise run kunit
-
-      # The drivers alone, for Armbian's own kernel, versioned from the tag.
+      # Versioned from the tag.
       - name: DKMS package
         env:
           GIT_DESCRIBE: ${{ env.TAG }}
         run: mise run deb
 
-      - name: Add the userpatches tarball
-        env:
-          NAME: opi5-userpatches-${{ env.TAG || github.sha }}
+      - name: Checksums
         run: |
-          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@"$(git log -1 --format=%ct)" \
-            -czf "out/$NAME.tar.gz" userpatches
-          cp udev/*.rules out/
-          (cd out && sha256sum linux-*.deb orangepi5pro-vendor-drivers_*.deb opi5-userpatches-*.tar.gz ./*.rules > SHA256SUMS && cat SHA256SUMS)
+          (cd out && sha256sum linux-u-boot-*.deb orangepi5pro-vendor-drivers_*.deb > SHA256SUMS && cat SHA256SUMS)
 
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: opi5-kernel${{ inputs.debug && '-debug' || '' }}
-          path: out/
+          name: opi5
+          path: |
+            out/linux-u-boot-*.deb
+            out/orangepi5pro-vendor-drivers_*.deb
+            out/SHA256SUMS
           if-no-files-found: error
 
   release:
     needs: build
-    if: (inputs.tag || github.ref_type == 'tag') && !inputs.debug
+    if: inputs.tag || github.ref_type == 'tag'
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -125,7 +77,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: opi5-kernel
+          name: opi5
           path: out
 
       # Without a pushed tag, the release creates it at this commit. A tag created with
@@ -142,4 +94,4 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "$TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            out/linux-*.deb out/orangepi5pro-vendor-drivers_*.deb out/opi5-userpatches-*.tar.gz out/*.rules out/SHA256SUMS
+            out/linux-u-boot-*.deb out/orangepi5pro-vendor-drivers_*.deb out/SHA256SUMS

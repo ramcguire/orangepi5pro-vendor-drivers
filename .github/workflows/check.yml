@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Every third day too: it catches upstream breakage, and it uses the caches, which GitHub
+  # Every third day too: it catches upstream breakage, and it uses the ccache, which GitHub
   # evicts after 7 days unused.
   schedule:
     - cron: "17 5 */3 * *"
@@ -15,73 +15,50 @@ permissions:
 
 env:
   MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-  KERNEL_GIT: shallow
-  # A host path, not a volume, so actions/cache can keep Armbian's caches.
-  OPI5_ARMBIAN_VOLUME: ${{ github.workspace }}/work/armbian
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-      actions: write # Deletes superseded caches.
-    env:
-      # The kernel git with kernel.sh patch's result and key: with the same patches and
-      # Armbian, it skips Armbian's patching (11 minutes). Worktrees aren't kept; Armbian
-      # recreates them. Plus ccache for the drivers.
-      CACHE_PATHS: |
-        work/armbian/cache/git-bare
-        !work/armbian/cache/git-bare/*/.git/worktrees
-        work/armbian/cache/opi5-patch.key
-        work/armbian/cache/ccache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
 
-      - name: Lint
-        run: mise run lint
+      - run: mise run lint
 
-      # From main's caches, which pull requests can read too.
-      - name: Restore caches
+  # The drivers' KUnit tests and the kernel's debug checks on the test kernel.
+  kunit:
+    runs-on: ubuntu-26.04
+    env:
+      # A host path, not a volume, so actions/cache can keep ccache.
+      OPI5_WORK_VOLUME: ${{ github.workspace }}/work
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+
+      # From main's, which pull requests can read too.
+      - name: Restore ccache
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.CACHE_PATHS }}
-          key: check-${{ hashFiles('build.sh', 'userpatches/**') }}
-          restore-keys: check-
+          path: work/test-kernel/ccache
+          key: kunit-${{ hashFiles('tests/kunit/**', 'drivers/**', 'dkms/**') }}
+          restore-keys: kunit-
 
-      - name: Limit ccache
-        run: |
-          mkdir -p work/armbian/cache/ccache
-          echo "max_size = 1G" > work/armbian/cache/ccache/ccache.conf
-
-      - name: Apply the patches and compile the drivers
-        run: mise run check
-
-      # check regenerates it.
-      - name: Committed overlays
-        run: |
-          if [[ -n $(git status --porcelain -- overlays) ]]; then
-            git status --short -- overlays
-            echo "::error::overlays/ differs from dt/: run mise run overlays and commit it"
-            exit 1
-          fi
-
-      # On Renovate's bumps, also when the check failed: the report shows why.
-      - name: Bump report
-        if: ${{ !cancelled() && startsWith(github.head_ref, 'renovate/') }}
-        run: mise run bump-report >> "$GITHUB_STEP_SUMMARY"
+      - name: KUnit
+        run: mise run kunit
 
       # Only main saves: a pull request's caches are its own, and would only crowd out
       # main's under the repository's limit.
       - if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        uses: ./.github/actions/save-cache
+        run: sudo chown -R "$(id -u):$(id -g)" work/test-kernel/ccache
+
+      - if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.CACHE_PATHS }}
+          path: work/test-kernel/ccache
           key: ${{ steps.cache.outputs.cache-primary-key }}
-          prefix: check-
-          owned: work/armbian/cache
 
   # The package against Armbian's newest headers and DTB: on apt, and on beta, where they
   # land before apt. Edge, and beta outside the schedule, only warn.
@@ -116,9 +93,28 @@ jobs:
           name: dkms-check-${{ matrix.repo }}-${{ matrix.branch }}
           path: out/dkms-check/*/
 
+  # Armbian's U-Boot with our patches, which fails if Armbian moved its patch dir.
+  uboot:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+
+      - run: mise run uboot
+
+  # New vendor commits to the files we import, in the run's summary.
+  vendor:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - run: tools/vendor-report.sh >> "$GITHUB_STEP_SUMMARY"
+
   # A scheduled failure opens one issue (or comments on it); the next pass closes it.
   report:
-    needs: [check, dkms]
+    needs: [lint, kunit, dkms, uboot]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-26.04
     permissions:
@@ -134,7 +130,7 @@ jobs:
           issue=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
             --jq ".[] | select(.title == env.TITLE) | .number" | head -1)
           if [[ $FAILED == true ]]; then
-            body="$RUN failed against Armbian's newest packages. If a dkms job on apt failed, hold the kernel (\`apt-mark hold linux-image-current-rockchip64 linux-dtb-current-rockchip64 linux-headers-current-rockchip64\`) until it passes. If only beta's failed, fix the drivers before that kernel reaches apt."
+            body="$RUN failed. If a dkms job on apt failed, hold the kernel (\`apt-mark hold linux-image-current-rockchip64 linux-dtb-current-rockchip64 linux-headers-current-rockchip64\`) until it passes. If only beta's failed, fix the drivers before that kernel reaches apt."
             if [[ -n $issue ]]; then
               gh issue comment "$issue" --body "$RUN failed again."
             else
@@ -143,14 +139,3 @@ jobs:
           elif [[ -n $issue ]]; then
             gh issue close "$issue" --comment "$RUN passed."
           fi
-
-  # Restores build.yml's ccache, so it isn't evicted between weekly builds.
-  keep-ccache:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/armbian/cache/ccache
-          key: ccache-
-          restore-keys: ccache-
