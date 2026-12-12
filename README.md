@@ -19,7 +19,7 @@ sudo make install
 reboot
 ```
 
-The package builds the three modules with DKMS, again with each kernel update. It leaves out RGA's debugfs, which can reset a core mid-job; `sudo make install RGA_DEBUG_FS=1` keeps it. It adds an overlay (`user_overlays` in `armbianEnv.txt`) for the codec and RGA3 nodes, a `modprobe.d` blacklist for mainline's decoder and NPU drivers (`rockchip_vdec`, `rocket`), and the udev rule. `sudo make uninstall` or `apt remove` undoes it. An upgrade reloads the modules no program has open, so needs no reboot unless the overlay changed. Each module carries its build as `opi5_version` (`modinfo`, `/sys/module/<module>/parameters/`).
+The package builds the three modules with DKMS, again with each kernel update. It adds an overlay (`user_overlays` in `armbianEnv.txt`) for the codec and RGA3 nodes, a `modprobe.d` blacklist for mainline's decoder and NPU drivers (`rockchip_vdec`, `rocket`), and the udev rule. `sudo make uninstall` or `apt remove` undoes it. An upgrade reloads the modules no program has open, so needs no reboot unless the overlay changed. Each module carries its build as `opi5_version` (`modinfo`, `/sys/module/<module>/parameters/`).
 
 A failed rebuild doesn't stop a kernel update, which would then boot without the drivers: the update warns, and CI's scheduled check opens an issue first, so hold the kernel then. At boot, a unit checks that the modules are loaded and are the installed build, and that `/dev/dma_heap/system` is `render`'s, and says why not in the journal and at login (`/usr/lib/orangepi5pro-vendor-drivers/check boot` by hand). DKMS's builds are synced: Armbian mounts `/` with `commit=120`, and a power cut soon after one left the modules empty.
 

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
-# The driver's config values are -D flags, set only here. PROC_FS and GENPOOL are off.
+# The driver's config values are -D flags, set only here. DEBUGGER (its debugfs can
+# reset a core mid-job), PROC_FS and GENPOOL are off.
 ccflags-y += -DCONFIG_ROCKCHIP_MULTI_RGA_MODULE=1
 # On: librga submits with RGA_BLIT_ASYNC and out-fences.
 ccflags-y += -DCONFIG_ROCKCHIP_RGA_ASYNC=1
@@ -8,14 +9,6 @@ ccflags-y += -I$(src)/include
 obj-m := rga3.o
 rga3-y := rga_drv.o rga_common.o rga3_reg_info.o rga_iommu.o rga_dma_buf.o rga_job.o \
 	rga_hw_config.o rga2_reg_info.o rga_policy.o rga_mm.o rga_fence.o opi5_version.o
-
-# debugfs, which can reset a core mid-job: only in a package built with RGA_DEBUG_FS=1,
-# which writes debugfs.mk.
--include $(src)/debugfs.mk
-ifeq ($(RGA_DEBUG_FS),1)
-ccflags-y += -DCONFIG_ROCKCHIP_RGA_DEBUG_FS=1 -DCONFIG_ROCKCHIP_RGA_DEBUGGER=1
-rga3-y += rga_debugger.o
-endif
 
 # Only tests/kunit/kunit.sh builds the tests; the package leaves them out.
 obj-$(if $(OPI5_KUNIT),m) += rga_kunit.o

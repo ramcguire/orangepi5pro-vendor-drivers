@@ -5,7 +5,6 @@
 #   sudo make install     # builds the package and installs it; reboot after, for the overlays
 #   sudo make uninstall
 #   make deb              # out/orangepi5pro-vendor-drivers_<version>_all.deb
-#   sudo make install RGA_DEBUG_FS=1   # keeps RGA's debugfs, which can reset a core mid-job
 #
 # A commit builds the same package everywhere: versions and times are git's.
 
@@ -50,9 +49,6 @@ src:
 	$(foreach p,$(PACKAGES),\
 		cp dkms/opi5_version.c $(src)/$(p)/ && \
 		echo '#define OPI5_VERSION "$(VERSION)"' > $(src)/$(p)/opi5_version.h &&) true
-ifeq ($(RGA_DEBUG_FS),1)
-	echo 'RGA_DEBUG_FS := 1' > $(src)/rga3/debugfs.mk
-endif
 	find $(src) -type f -exec chmod 644 {} +
 
 $(OUT)/dtbo/%.dtbo: dkms/overlays/%.dts FORCE
