@@ -14,7 +14,10 @@ reboot
 
 `linux-u-boot-orangepi5pro-current` is Armbian's U-Boot ({{ get_env(name="ARMBIAN_TAG") }}) with the fix for the Ethernet missing on about half of the boots. Installing it doesn't write it to the boot device: see the README's U-Boot section.
 
-## Changes{% if previous.version %} since {{ previous.version }}{% endif %}
+{% if not previous.version -%}
+The first release of the drivers as a package on their own. Later releases list their changes here.
+{%- else -%}
+## Changes since {{ previous.version }}
 {% for group, commits in commits | group_by(attribute="group") %}
 ### {{ group | striptags | trim }}
 {% for commit in commits %}
@@ -23,6 +26,7 @@ reboot
 {% else %}
 No changes listed: a rebuild.
 {% endfor %}
+{%- endif %}
 """
 trim = true
 
