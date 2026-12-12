@@ -36,30 +36,17 @@
 #include <linux/regmap.h>
 #include <linux/of_address.h>
 
-#ifndef FPGA_PLATFORM
 #include <soc/rockchip/rockchip_iommu.h>
-#endif
 
 #include "rknpu_ioctl.h"
 #include "rknpu_reset.h"
 #include "rknpu_fence.h"
 #include "rknpu_drv.h"
-#include "rknpu_gem.h"
 #include "rknpu_devfreq.h"
 #include "rknpu_iommu.h"
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-#include <drm/drm_device.h>
-#include <drm/drm_ioctl.h>
-#include <drm/drm_file.h>
-#include <drm/drm_drv.h>
-#include "rknpu_gem.h"
-#endif
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
-#include <linux/rk-dma-heap.h>
 #include "rknpu_mem.h"
-#endif
 
 /* opi5: mainline's per-core nodes */
 #define RKNPU_CORE_COMPATIBLE "rockchip,rk3588-rknn-core"
@@ -78,112 +65,10 @@ module_param(bypass_soft_reset, int, 0444);
 MODULE_PARM_DESC(bypass_soft_reset,
 		 "bypass RKNPU soft reset if set it to 1, disabled by default");
 
-static const struct rknpu_irqs_data rknpu_irqs[] = {
-	{ "npu_irq", rknpu_core0_irq_handler }
-};
-
-static const struct rknpu_irqs_data rk3576_npu_irqs[] = {
-	{ "npu0_irq", rknpu_core0_irq_handler },
-	{ "npu1_irq", rknpu_core1_irq_handler }
-};
-
 static const struct rknpu_irqs_data rk3588_npu_irqs[] = {
 	{ "npu0_irq", rknpu_core0_irq_handler },
 	{ "npu1_irq", rknpu_core1_irq_handler },
 	{ "npu2_irq", rknpu_core2_irq_handler }
-};
-
-static const struct rknpu_amount_data rknpu_old_top_amount = {
-	.offset_clr_all = 0x8010,
-	.offset_dt_wr = 0x8034,
-	.offset_dt_rd = 0x8038,
-	.offset_wt_rd = 0x803c,
-};
-
-static const struct rknpu_amount_data rknpu_top_amount = {
-	.offset_clr_all = 0x2210,
-	.offset_dt_wr = 0x2234,
-	.offset_dt_rd = 0x2238,
-	.offset_wt_rd = 0x223c
-};
-
-static const struct rknpu_amount_data rknpu_core_amount = {
-	.offset_clr_all = 0x2410,
-	.offset_dt_wr = 0x2434,
-	.offset_dt_rd = 0x2438,
-	.offset_wt_rd = 0x243c,
-};
-
-static void rk3576_state_init(struct rknpu_device *rknpu_dev)
-{
-	void __iomem *rknpu_core_base = rknpu_dev->base[0];
-
-	writel(0x1, rknpu_core_base + 0x10);
-	writel(0, rknpu_core_base + 0x1004);
-	writel(0x80000000, rknpu_core_base + 0x1024);
-	writel(1, rknpu_core_base + 0x1004);
-	writel(0x80000000, rknpu_core_base + 0x1024);
-	writel(0x1e, rknpu_core_base + 0x1004);
-}
-
-static int rk3576_cache_sgt_init(struct rknpu_device *rknpu_dev)
-{
-	struct sg_table *sgt = NULL;
-	struct scatterlist *sgl = NULL;
-	uint64_t block_size_kb[4] = { 448, 64, 448, 64 };
-	uint64_t block_offset_kb[4] = { 0, 896, 448, 960 };
-	int core_num = rknpu_dev->config->num_irqs;
-	int ret = 0, i = 0, j = 0;
-
-	for (i = 0; i < core_num; i++) {
-		sgt = kzalloc(sizeof(struct sg_table), GFP_KERNEL);
-		if (!sgt)
-			goto out_free_table;
-		ret = sg_alloc_table(sgt, core_num, GFP_KERNEL);
-		if (ret) {
-			kfree(sgt);
-			goto out_free_table;
-		}
-		rknpu_dev->cache_sgt[i] = sgt;
-		for_each_sgtable_sg(sgt, sgl, j) {
-			sg_set_page(sgl, NULL,
-				    block_size_kb[i * core_num + j] * 1024,
-				    block_offset_kb[i * core_num + j] * 1024);
-		}
-	}
-	return 0;
-
-out_free_table:
-	for (i = 0; i < core_num; i++) {
-		if (rknpu_dev->cache_sgt[i]) {
-			sg_free_table(rknpu_dev->cache_sgt[i]);
-			kfree(rknpu_dev->cache_sgt[i]);
-			rknpu_dev->cache_sgt[i] = NULL;
-		}
-	}
-
-	return ret;
-}
-
-static const struct rknpu_config rk356x_rknpu_config = {
-	.bw_priority_addr = 0xfe180008,
-	.bw_priority_length = 0x10,
-	.dma_mask = DMA_BIT_MASK(32),
-	.pc_data_amount_scale = 1,
-	.pc_task_number_bits = 12,
-	.pc_task_number_mask = 0xfff,
-	.pc_task_status_offset = 0x3c,
-	.pc_dma_ctrl = 0,
-	.irqs = rknpu_irqs,
-	.num_irqs = ARRAY_SIZE(rknpu_irqs),
-	.nbuf_phyaddr = 0,
-	.nbuf_size = 0,
-	.max_submit_number = (1 << 12) - 1,
-	.core_mask = 0x1,
-	.amount_top = &rknpu_old_top_amount,
-	.amount_core = NULL,
-	.state_init = NULL,
-	.cache_sgt_init = NULL,
 };
 
 static const struct rknpu_config rk3588_rknpu_config = {
@@ -197,150 +82,17 @@ static const struct rknpu_config rk3588_rknpu_config = {
 	.pc_dma_ctrl = 0,
 	.irqs = rk3588_npu_irqs,
 	.num_irqs = ARRAY_SIZE(rk3588_npu_irqs),
-	.nbuf_phyaddr = 0,
-	.nbuf_size = 0,
 	.max_submit_number = (1 << 12) - 1,
 	.core_mask = 0x7,
 	.amount_top = NULL,
 	.amount_core = NULL,
-	.state_init = NULL,
-	.cache_sgt_init = NULL,
-};
-
-static const struct rknpu_config rk3583_rknpu_config = {
-	.bw_priority_addr = 0x0,
-	.bw_priority_length = 0x0,
-	.dma_mask = DMA_BIT_MASK(40),
-	.pc_data_amount_scale = 2,
-	.pc_task_number_bits = 12,
-	.pc_task_number_mask = 0xfff,
-	.pc_task_status_offset = 0x3c,
-	.pc_dma_ctrl = 0,
-	.irqs = rk3588_npu_irqs,
-	.num_irqs = 2,
-	.nbuf_phyaddr = 0,
-	.nbuf_size = 0,
-	.max_submit_number = (1 << 12) - 1,
-	.core_mask = 0x3,
-	.amount_top = NULL,
-	.amount_core = NULL,
-	.state_init = NULL,
-	.cache_sgt_init = NULL,
-};
-
-static const struct rknpu_config rv1106_rknpu_config = {
-	.bw_priority_addr = 0x0,
-	.bw_priority_length = 0x0,
-	.dma_mask = DMA_BIT_MASK(32),
-	.pc_data_amount_scale = 2,
-	.pc_task_number_bits = 16,
-	.pc_task_number_mask = 0xffff,
-	.pc_task_status_offset = 0x3c,
-	.pc_dma_ctrl = 0,
-	.irqs = rknpu_irqs,
-	.num_irqs = ARRAY_SIZE(rknpu_irqs),
-	.nbuf_phyaddr = 0,
-	.nbuf_size = 0,
-	.max_submit_number = (1 << 16) - 1,
-	.core_mask = 0x1,
-	.amount_top = &rknpu_old_top_amount,
-	.amount_core = NULL,
-	.state_init = NULL,
-	.cache_sgt_init = NULL,
-};
-
-static const struct rknpu_config rk3562_rknpu_config = {
-	.bw_priority_addr = 0x0,
-	.bw_priority_length = 0x0,
-	.dma_mask = DMA_BIT_MASK(40),
-	.pc_data_amount_scale = 2,
-	.pc_task_number_bits = 16,
-	.pc_task_number_mask = 0xffff,
-	.pc_task_status_offset = 0x48,
-	.pc_dma_ctrl = 1,
-	.irqs = rknpu_irqs,
-	.num_irqs = ARRAY_SIZE(rknpu_irqs),
-	.nbuf_phyaddr = 0xfe400000,
-	.nbuf_size = 256 * 1024,
-	.max_submit_number = (1 << 16) - 1,
-	.core_mask = 0x1,
-	.amount_top = &rknpu_old_top_amount,
-	.amount_core = NULL,
-	.state_init = NULL,
-	.cache_sgt_init = NULL,
-};
-
-static const struct rknpu_config rk3576_rknpu_config = {
-	.bw_priority_addr = 0x0,
-	.bw_priority_length = 0x0,
-	.dma_mask = DMA_BIT_MASK(40),
-	.pc_data_amount_scale = 2,
-	.pc_task_number_bits = 16,
-	.pc_task_number_mask = 0xffff,
-	.pc_task_status_offset = 0x48,
-	.pc_dma_ctrl = 1,
-	.irqs = rk3576_npu_irqs,
-	.num_irqs = ARRAY_SIZE(rk3576_npu_irqs),
-	.nbuf_phyaddr = 0x3fe80000,
-	.nbuf_size = 1024 * 1024,
-	.max_submit_number = (1 << 16) - 1,
-	.core_mask = 0x3,
-	.amount_top = &rknpu_top_amount,
-	.amount_core = &rknpu_core_amount,
-	.state_init = rk3576_state_init,
-	.cache_sgt_init = rk3576_cache_sgt_init,
-};
-
-static const struct rknpu_config rv1126b_rknpu_config = {
-	.bw_priority_addr = 0x0,
-	.bw_priority_length = 0x0,
-	.dma_mask = DMA_BIT_MASK(40),
-	.pc_data_amount_scale = 2,
-	.pc_task_number_bits = 16,
-	.pc_task_number_mask = 0xffff,
-	.pc_task_status_offset = 0x48,
-	.pc_dma_ctrl = 1,
-	.irqs = rknpu_irqs,
-	.num_irqs = ARRAY_SIZE(rknpu_irqs),
-	.nbuf_phyaddr = 0x3ff30000,
-	.nbuf_size = 512 * 1024,
-	.max_submit_number = (1 << 16) - 1,
-	.core_mask = 0x1,
-	.amount_top = &rknpu_top_amount,
-	.amount_core = NULL,
-	.state_init = NULL,
-	.cache_sgt_init = NULL,
 };
 
 /* driver probe and init */
 static const struct of_device_id rknpu_of_match[] = {
 	{
-		.compatible = "rockchip,rknpu",
-		.data = &rk356x_rknpu_config,
-	},
-	{
-		.compatible = "rockchip,rk3568-rknpu",
-		.data = &rk356x_rknpu_config,
-	},
-	{
 		.compatible = RKNPU_CORE_COMPATIBLE,
 		.data = &rk3588_rknpu_config,
-	},
-	{
-		.compatible = "rockchip,rv1106-rknpu",
-		.data = &rv1106_rknpu_config,
-	},
-	{
-		.compatible = "rockchip,rk3562-rknpu",
-		.data = &rk3562_rknpu_config,
-	},
-	{
-		.compatible = "rockchip,rk3576-rknpu",
-		.data = &rk3576_rknpu_config,
-	},
-	{
-		.compatible = "rockchip,rv1126b-rknpu",
-		.data = &rv1126b_rknpu_config,
 	},
 	{},
 };
@@ -469,17 +221,13 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
 		ret = rknpu_get_drv_version(&args->value);
 		break;
 	case RKNPU_GET_FREQ:
-#ifndef FPGA_PLATFORM
 		args->value = clk_get_rate(rknpu_dev->clk_npu);
-#endif
 		ret = 0;
 		break;
 	case RKNPU_SET_FREQ:
 		break;
 	case RKNPU_GET_VOLT:
-#ifndef FPGA_PLATFORM
 		args->value = rknpu_dev->vdd ? regulator_get_voltage(rknpu_dev->vdd) : 0;
-#endif
 		ret = 0;
 		break;
 	case RKNPU_SET_VOLT:
@@ -531,19 +279,8 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
 		ret = rknpu_set_proc_nice(*(int32_t *)&args->value);
 		break;
 	case RKNPU_GET_TOTAL_SRAM_SIZE:
-		if (rknpu_dev->sram_mm)
-			args->value = rknpu_dev->sram_mm->total_chunks *
-				      rknpu_dev->sram_mm->chunk_size;
-		else
-			args->value = 0;
-		ret = 0;
-		break;
 	case RKNPU_GET_FREE_SRAM_SIZE:
-		if (rknpu_dev->sram_mm)
-			args->value = rknpu_dev->sram_mm->free_chunks *
-				      rknpu_dev->sram_mm->chunk_size;
-		else
-			args->value = 0;
+		args->value = 0;
 		ret = 0;
 		break;
 	case RKNPU_GET_IOMMU_DOMAIN_ID:
@@ -566,7 +303,6 @@ static int rknpu_action(struct rknpu_device *rknpu_dev,
 	return ret;
 }
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 static int rknpu_open(struct inode *inode, struct file *file)
 {
 	struct rknpu_device *rknpu_dev =
@@ -714,123 +450,7 @@ const struct file_operations rknpu_fops = {
 	.compat_ioctl = rknpu_ioctl,
 #endif
 };
-#endif
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-#if KERNEL_VERSION(6, 1, 0) > LINUX_VERSION_CODE
-static const struct vm_operations_struct rknpu_gem_vm_ops = {
-	.fault = rknpu_gem_fault,
-	.open = drm_gem_vm_open,
-	.close = drm_gem_vm_close,
-};
-#endif
-
-static int rknpu_action_ioctl(struct drm_device *dev, void *data,
-			      struct drm_file *file_priv)
-{
-	struct rknpu_device *rknpu_dev = dev_get_drvdata(dev->dev);
-
-	return rknpu_action(rknpu_dev, (struct rknpu_action *)data);
-}
-
-#define RKNPU_IOCTL(func)                                                   \
-	static int __##func(struct drm_device *dev, void *data,             \
-			    struct drm_file *file_priv)                     \
-	{                                                                   \
-		struct rknpu_device *rknpu_dev = dev_get_drvdata(dev->dev); \
-		int ret = -EINVAL;                                          \
-		ret = rknpu_power_get(rknpu_dev);                           \
-		if (ret)                                                    \
-			return ret;                                         \
-		ret = func(dev, data, file_priv);                           \
-		rknpu_power_put_delay(rknpu_dev);                           \
-		return ret;                                                 \
-	}
-
-RKNPU_IOCTL(rknpu_action_ioctl);
-RKNPU_IOCTL(rknpu_submit_ioctl);
-RKNPU_IOCTL(rknpu_gem_create_ioctl);
-RKNPU_IOCTL(rknpu_gem_map_ioctl);
-RKNPU_IOCTL(rknpu_gem_destroy_ioctl);
-RKNPU_IOCTL(rknpu_gem_sync_ioctl);
-
-static const struct drm_ioctl_desc rknpu_ioctls[] = {
-	DRM_IOCTL_DEF_DRV(RKNPU_ACTION, __rknpu_action_ioctl, DRM_RENDER_ALLOW),
-	DRM_IOCTL_DEF_DRV(RKNPU_SUBMIT, __rknpu_submit_ioctl, DRM_RENDER_ALLOW),
-	DRM_IOCTL_DEF_DRV(RKNPU_MEM_CREATE, __rknpu_gem_create_ioctl,
-			  DRM_RENDER_ALLOW),
-	DRM_IOCTL_DEF_DRV(RKNPU_MEM_MAP, __rknpu_gem_map_ioctl,
-			  DRM_RENDER_ALLOW),
-	DRM_IOCTL_DEF_DRV(RKNPU_MEM_DESTROY, __rknpu_gem_destroy_ioctl,
-			  DRM_RENDER_ALLOW),
-	DRM_IOCTL_DEF_DRV(RKNPU_MEM_SYNC, __rknpu_gem_sync_ioctl,
-			  DRM_RENDER_ALLOW),
-};
-
-#if KERNEL_VERSION(6, 1, 0) <= LINUX_VERSION_CODE
-DEFINE_DRM_GEM_FOPS(rknpu_drm_driver_fops);
-#else
-static const struct file_operations rknpu_drm_driver_fops = {
-	.owner = THIS_MODULE,
-	.open = drm_open,
-	.mmap = rknpu_gem_mmap,
-	.poll = drm_poll,
-	.read = drm_read,
-	.unlocked_ioctl = drm_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl = drm_compat_ioctl,
-#endif
-	.release = drm_release,
-	.llseek = noop_llseek,
-};
-#endif
-
-static struct drm_driver rknpu_drm_driver = {
-#if KERNEL_VERSION(5, 4, 0) <= LINUX_VERSION_CODE
-	.driver_features = DRIVER_GEM | DRIVER_RENDER,
-#else
-	.driver_features = DRIVER_GEM | DRIVER_PRIME | DRIVER_RENDER,
-#endif
-#if KERNEL_VERSION(6, 1, 0) > LINUX_VERSION_CODE
-	.gem_free_object_unlocked = rknpu_gem_free_object,
-	.gem_vm_ops = &rknpu_gem_vm_ops,
-	.dumb_destroy = drm_gem_dumb_destroy,
-	.gem_prime_export = drm_gem_prime_export,
-	.gem_prime_get_sg_table = rknpu_gem_prime_get_sg_table,
-	.gem_prime_vmap = rknpu_gem_prime_vmap,
-	.gem_prime_vunmap = rknpu_gem_prime_vunmap,
-#endif
-	.dumb_create = rknpu_gem_dumb_create,
-#if KERNEL_VERSION(4, 19, 0) > LINUX_VERSION_CODE
-	.dumb_map_offset = rknpu_gem_dumb_map_offset,
-#else
-	.dumb_map_offset = drm_gem_dumb_map_offset,
-#endif
-	.prime_handle_to_fd = drm_gem_prime_handle_to_fd,
-	.prime_fd_to_handle = drm_gem_prime_fd_to_handle,
-#if KERNEL_VERSION(4, 13, 0) <= LINUX_VERSION_CODE
-	.gem_prime_import = rknpu_gem_prime_import,
-#else
-	.gem_prime_import = drm_gem_prime_import,
-#endif
-	.gem_prime_import_sg_table = rknpu_gem_prime_import_sg_table,
-#if KERNEL_VERSION(6, 6, 0) <= LINUX_VERSION_CODE
-#elif KERNEL_VERSION(6, 1, 0) <= LINUX_VERSION_CODE
-	.gem_prime_mmap = drm_gem_prime_mmap,
-#else
-	.gem_prime_mmap = rknpu_gem_prime_mmap,
-#endif
-	.ioctls = rknpu_ioctls,
-	.num_ioctls = ARRAY_SIZE(rknpu_ioctls),
-	.fops = &rknpu_drm_driver_fops,
-	.name = DRIVER_NAME,
-	.desc = DRIVER_DESC,
-	.major = DRIVER_MAJOR,
-	.minor = DRIVER_MINOR,
-	.patchlevel = DRIVER_PATCHLEVEL,
-};
-
-#endif
 
 static enum hrtimer_restart hrtimer_handler(struct hrtimer *timer)
 {
@@ -904,90 +524,6 @@ static bool rknpu_is_iommu_enable(struct device *dev)
 	return true;
 }
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-static int drm_fake_dev_register(struct rknpu_device *rknpu_dev)
-{
-	const struct platform_device_info rknpu_dev_info = {
-		.name = "rknpu_dev",
-		.id = PLATFORM_DEVID_AUTO,
-		.dma_mask = rknpu_dev->config->dma_mask,
-	};
-	struct platform_device *pdev = NULL;
-	int ret = -EINVAL;
-
-	pdev = platform_device_register_full(&rknpu_dev_info);
-	if (pdev) {
-		ret = of_dma_configure_id(&pdev->dev, NULL, true, NULL);
-		if (ret) {
-			platform_device_unregister(pdev);
-			pdev = NULL;
-		}
-	}
-
-	rknpu_dev->fake_dev = pdev ? &pdev->dev : NULL;
-
-	return ret;
-}
-
-static void drm_fake_dev_unregister(struct rknpu_device *rknpu_dev)
-{
-	struct platform_device *pdev = NULL;
-
-	if (!rknpu_dev->fake_dev)
-		return;
-
-	pdev = to_platform_device(rknpu_dev->fake_dev);
-
-	platform_device_unregister(pdev);
-}
-
-static int rknpu_drm_probe(struct rknpu_device *rknpu_dev)
-{
-	struct device *dev = rknpu_dev->dev;
-	struct drm_device *drm_dev = NULL;
-	int ret = -EINVAL;
-
-	drm_dev = drm_dev_alloc(&rknpu_drm_driver, dev);
-	if (IS_ERR(drm_dev))
-		return PTR_ERR(drm_dev);
-
-	/* register the DRM device */
-	ret = drm_dev_register(drm_dev, 0);
-	if (ret < 0)
-		goto err_free_drm;
-
-	drm_dev->dev_private = rknpu_dev;
-	rknpu_dev->drm_dev = drm_dev;
-
-	drm_fake_dev_register(rknpu_dev);
-
-	return 0;
-
-err_free_drm:
-#if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
-	drm_dev_put(drm_dev);
-#else
-	drm_dev_unref(drm_dev);
-#endif
-
-	return ret;
-}
-
-static void rknpu_drm_remove(struct rknpu_device *rknpu_dev)
-{
-	struct drm_device *drm_dev = rknpu_dev->drm_dev;
-
-	drm_fake_dev_unregister(rknpu_dev);
-
-	drm_dev_unregister(drm_dev);
-
-#if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
-	drm_dev_put(drm_dev);
-#else
-	drm_dev_unref(drm_dev);
-#endif
-}
-#endif
 
 static int rknpu_power_on(struct rknpu_device *rknpu_dev)
 {
@@ -997,7 +533,6 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)
 	bool devfreq_locked = false;
 	bool got_npu0 = false, got_npu1 = false, got_npu2 = false;
 
-#ifndef FPGA_PLATFORM
 	if (rknpu_dev->vdd) {
 		ret = regulator_enable(rknpu_dev->vdd);
 		if (ret) {
@@ -1021,7 +556,6 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)
 		}
 		mem_enabled = true;
 	}
-#endif
 
 	ret = clk_bulk_prepare_enable(rknpu_dev->num_clks, rknpu_dev->clks);
 	if (ret) {
@@ -1031,22 +565,13 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)
 	}
 	clk_enabled = true;
 
-#ifndef FPGA_PLATFORM
 	rknpu_devfreq_lock(rknpu_dev);
 	devfreq_locked = true;
-#endif
 
 	if (rknpu_dev->multiple_domains) {
 		if (rknpu_dev->genpd_dev_npu0) {
-#if KERNEL_VERSION(5, 5, 0) < LINUX_VERSION_CODE
 			ret = pm_runtime_resume_and_get(
 				rknpu_dev->genpd_dev_npu0);
-#else
-			ret = pm_runtime_get_sync(rknpu_dev->genpd_dev_npu0);
-			if (ret < 0)
-				pm_runtime_put_noidle(
-					rknpu_dev->genpd_dev_npu0);
-#endif
 			if (ret < 0) {
 				LOG_DEV_ERROR(
 					dev,
@@ -1057,15 +582,8 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)
 			got_npu0 = true;
 		}
 		if (rknpu_dev->genpd_dev_npu1) {
-#if KERNEL_VERSION(5, 5, 0) < LINUX_VERSION_CODE
 			ret = pm_runtime_resume_and_get(
 				rknpu_dev->genpd_dev_npu1);
-#else
-			ret = pm_runtime_get_sync(rknpu_dev->genpd_dev_npu1);
-			if (ret < 0)
-				pm_runtime_put_noidle(
-					rknpu_dev->genpd_dev_npu1);
-#endif
 			if (ret < 0) {
 				LOG_DEV_ERROR(
 					dev,
@@ -1076,15 +594,8 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)
 			got_npu1 = true;
 		}
 		if (rknpu_dev->genpd_dev_npu2) {
-#if KERNEL_VERSION(5, 5, 0) < LINUX_VERSION_CODE
 			ret = pm_runtime_resume_and_get(
 				rknpu_dev->genpd_dev_npu2);
-#else
-			ret = pm_runtime_get_sync(rknpu_dev->genpd_dev_npu2);
-			if (ret < 0)
-				pm_runtime_put_noidle(
-					rknpu_dev->genpd_dev_npu2);
-#endif
 			if (ret < 0) {
 				LOG_DEV_ERROR(
 					dev,
@@ -1105,16 +616,11 @@ static int rknpu_power_on(struct rknpu_device *rknpu_dev)
 		goto err;
 	}
 
-	if (rknpu_dev->config->state_init != NULL)
-		rknpu_dev->config->state_init(rknpu_dev);
-
-#ifndef FPGA_PLATFORM
 	/* opi5: see npu_devfreq_target() */
 	rknpu_dev->powered = true;
 	rknpu_devfreq_unpark(rknpu_dev);
 	rknpu_devfreq_apply_pending(rknpu_dev);
 	rknpu_devfreq_unlock(rknpu_dev);
-#endif
 
 	return 0;
 
@@ -1125,19 +631,15 @@ err:
 		pm_runtime_put_sync(rknpu_dev->genpd_dev_npu1);
 	if (got_npu0)
 		pm_runtime_put_sync(rknpu_dev->genpd_dev_npu0);
-#ifndef FPGA_PLATFORM
 	if (devfreq_locked)
 		rknpu_devfreq_unlock(rknpu_dev);
-#endif
 	if (clk_enabled)
 		clk_bulk_disable_unprepare(rknpu_dev->num_clks,
 					   rknpu_dev->clks);
-#ifndef FPGA_PLATFORM
 	if (mem_enabled)
 		regulator_disable(rknpu_dev->mem);
 	if (vdd_enabled)
 		regulator_disable(rknpu_dev->vdd);
-#endif
 	return ret;
 }
 
@@ -1145,7 +647,6 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
 {
 	struct device *dev = rknpu_dev->dev;
 
-#ifndef FPGA_PLATFORM
 	int ret;
 	bool val;
 
@@ -1161,12 +662,10 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
 		rknpu_devfreq_unlock(rknpu_dev);
 		return ret;
 	}
-#endif
 
 	pm_runtime_put_sync(dev);
 
 	if (rknpu_dev->multiple_domains) {
-#ifndef FPGA_PLATFORM
 		/*
 		 * Because IOMMU's runtime suspend callback is asynchronous,
 		 * So it may be executed after the NPU is turned off after PD/CLK/VD,
@@ -1187,10 +686,6 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
 			rknpu_devfreq_unlock(rknpu_dev);
 			return ret;
 		}
-#else
-		if (rknpu_dev->iommu_en)
-			msleep(20);
-#endif
 		if (rknpu_dev->genpd_dev_npu2)
 			pm_runtime_put_sync(rknpu_dev->genpd_dev_npu2);
 		if (rknpu_dev->genpd_dev_npu1)
@@ -1199,19 +694,15 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
 			pm_runtime_put_sync(rknpu_dev->genpd_dev_npu0);
 	}
 
-#ifndef FPGA_PLATFORM
 	rknpu_devfreq_unlock(rknpu_dev);
-#endif
 
 	clk_bulk_disable_unprepare(rknpu_dev->num_clks, rknpu_dev->clks);
 
-#ifndef FPGA_PLATFORM
 	if (rknpu_dev->vdd)
 		regulator_disable(rknpu_dev->vdd);
 
 	if (rknpu_dev->mem)
 		regulator_disable(rknpu_dev->mem);
-#endif
 
 	return 0;
 }
@@ -1221,51 +712,8 @@ static int rknpu_register_irq(struct platform_device *pdev,
 {
 	const struct rknpu_config *config = rknpu_dev->config;
 	struct device *dev = &pdev->dev;
-#if KERNEL_VERSION(6, 1, 0) > LINUX_VERSION_CODE
-	struct resource *res;
-#endif
 	int i, ret, irq;
 
-#if KERNEL_VERSION(6, 1, 0) > LINUX_VERSION_CODE
-	res = platform_get_resource_byname(pdev, IORESOURCE_IRQ,
-					   config->irqs[0].name);
-	if (res) {
-		/* there are irq names in dts */
-		for (i = 0; i < config->num_irqs; i++) {
-			irq = platform_get_irq_byname(pdev,
-						      config->irqs[i].name);
-			if (irq < 0) {
-				LOG_DEV_ERROR(dev, "no npu %s in dts\n",
-					      config->irqs[i].name);
-				return irq;
-			}
-
-			ret = devm_request_irq(dev, irq,
-					       config->irqs[i].irq_hdl,
-					       IRQF_SHARED, dev_name(dev),
-					       rknpu_dev);
-			if (ret < 0) {
-				LOG_DEV_ERROR(dev, "request %s failed: %d\n",
-					      config->irqs[i].name, ret);
-				return ret;
-			}
-		}
-	} else {
-		/* no irq names in dts */
-		irq = platform_get_irq(pdev, 0);
-		if (irq < 0) {
-			LOG_DEV_ERROR(dev, "no npu irq in dts\n");
-			return irq;
-		}
-
-		ret = devm_request_irq(dev, irq, rknpu_core0_irq_handler,
-				       IRQF_SHARED, dev_name(dev), rknpu_dev);
-		if (ret < 0) {
-			LOG_DEV_ERROR(dev, "request irq failed: %d\n", ret);
-			return ret;
-		}
-	}
-#else
 	/* there are irq names in dts */
 	for (i = 0; i < config->num_irqs; i++) {
 		/* opi5: on mainline's nodes, each core's own IRQ */
@@ -1301,106 +749,8 @@ static int rknpu_register_irq(struct platform_device *pdev,
 		}
 		rknpu_dev->subcore_datas[i].irq = irq;
 	}
-#endif
 
 	return 0;
-}
-
-static int rknpu_find_sram_resource(struct rknpu_device *rknpu_dev)
-{
-	struct device *dev = rknpu_dev->dev;
-	struct device_node *sram_node = NULL;
-	struct resource sram_res;
-	uint32_t sram_size = 0;
-	int ret = -EINVAL;
-
-	/* get sram device node */
-	sram_node = of_parse_phandle(dev->of_node, "rockchip,sram", 0);
-	rknpu_dev->sram_size = 0;
-	if (!sram_node)
-		return -EINVAL;
-
-	/* get sram start and size */
-	ret = of_address_to_resource(sram_node, 0, &sram_res);
-	of_node_put(sram_node);
-	if (ret)
-		return ret;
-
-	/* check sram start and size is PAGE_SIZE align */
-	rknpu_dev->sram_start = round_up(sram_res.start, PAGE_SIZE);
-	rknpu_dev->sram_end = round_down(
-		sram_res.start + resource_size(&sram_res), PAGE_SIZE);
-	if (rknpu_dev->sram_end <= rknpu_dev->sram_start) {
-		LOG_DEV_WARN(
-			dev,
-			"invalid sram resource, sram start %pa, sram end %pa\n",
-			&rknpu_dev->sram_start, &rknpu_dev->sram_end);
-		return -EINVAL;
-	}
-
-	sram_size = rknpu_dev->sram_end - rknpu_dev->sram_start;
-
-	rknpu_dev->sram_base_io =
-		devm_ioremap(dev, rknpu_dev->sram_start, sram_size);
-	if (IS_ERR(rknpu_dev->sram_base_io)) {
-		LOG_DEV_ERROR(dev, "failed to remap sram base io!\n");
-		rknpu_dev->sram_base_io = NULL;
-	}
-
-	rknpu_dev->sram_size = sram_size;
-
-	LOG_DEV_INFO(dev, "sram region: [%pa, %pa), sram size: %#x\n",
-		     &rknpu_dev->sram_start, &rknpu_dev->sram_end,
-		     rknpu_dev->sram_size);
-
-	return 0;
-}
-
-static int rknpu_find_nbuf_resource(struct rknpu_device *rknpu_dev)
-{
-	struct device *dev = rknpu_dev->dev;
-
-	if (rknpu_dev->config->nbuf_size == 0)
-		return -EINVAL;
-
-	rknpu_dev->nbuf_start = rknpu_dev->config->nbuf_phyaddr;
-	rknpu_dev->nbuf_size = rknpu_dev->config->nbuf_size;
-	rknpu_dev->nbuf_base_io =
-		devm_ioremap(dev, rknpu_dev->nbuf_start, rknpu_dev->nbuf_size);
-	if (IS_ERR(rknpu_dev->nbuf_base_io)) {
-		LOG_DEV_ERROR(dev, "failed to remap nbuf base io!\n");
-		rknpu_dev->nbuf_base_io = NULL;
-	}
-
-	rknpu_dev->nbuf_end = rknpu_dev->nbuf_start + rknpu_dev->nbuf_size;
-
-	LOG_DEV_INFO(dev, "nbuf region: [%pa, %pa), nbuf size: %#x\n",
-		     &rknpu_dev->nbuf_start, &rknpu_dev->nbuf_end,
-		     rknpu_dev->nbuf_size);
-
-	return 0;
-}
-
-static int rknpu_get_invalid_core_mask(struct device *dev)
-{
-	int ret = 0;
-	u8 invalid_core_mask = 0;
-
-	if (of_property_match_string(dev->of_node, "nvmem-cell-names",
-				     "cores") >= 0) {
-		ret = rockchip_nvmem_cell_read_u8(dev->of_node, "cores",
-						  &invalid_core_mask);
-		/* The default valid npu cores for RK3583 are core0 and core1 */
-		invalid_core_mask |= RKNPU_CORE2_MASK;
-		if (ret) {
-			LOG_DEV_ERROR(
-				dev,
-				"failed to get specification_serial_number\n");
-			return invalid_core_mask;
-		}
-	}
-
-	return (int)invalid_core_mask;
 }
 
 /*
@@ -1597,22 +947,6 @@ static int rknpu_probe(struct platform_device *pdev)
 	if (!config)
 		return -EINVAL;
 
-	if (match->data == (void *)&rk3588_rknpu_config) {
-		int invalid_core_mask = rknpu_get_invalid_core_mask(dev);
-		/* The default valid npu cores for RK3583 are core0 and core1 */
-		if (invalid_core_mask & RKNPU_CORE2_MASK) {
-			if ((invalid_core_mask & RKNPU_CORE0_MASK) ||
-			    (invalid_core_mask & RKNPU_CORE1_MASK)) {
-				LOG_DEV_ERROR(
-					dev,
-					"rknpu core invalid, invalid core mask: %#x\n",
-					invalid_core_mask);
-				return -ENODEV;
-			}
-			config = &rk3583_rknpu_config;
-		}
-	}
-
 	rknpu_dev->config = config;
 	rknpu_dev->dev = dev;
 	if (of_device_is_compatible(dev->of_node, RKNPU_CORE_COMPATIBLE)) {
@@ -1654,10 +988,8 @@ static int rknpu_probe(struct platform_device *pdev)
 	rknpu_dev->num_clks = devm_clk_bulk_get_all(dev, &rknpu_dev->clks);
 	if (rknpu_dev->num_clks < 1) {
 		LOG_DEV_ERROR(dev, "failed to get clk source for rknpu\n");
-#ifndef FPGA_PLATFORM
 		ret = -ENODEV;
 		goto err_release_iommu;
-#endif
 	}
 
 	/* opi5: "npu" on mainline's nodes, "clk_npu" in vendor DTs. */
@@ -1675,7 +1007,6 @@ static int rknpu_probe(struct platform_device *pdev)
 		goto err_release_iommu;
 	}
 
-#ifndef FPGA_PLATFORM
 	rknpu_dev->vdd = rknpu_get_supply(dev, "rknpu", "npu");
 	if (IS_ERR(rknpu_dev->vdd)) {
 		if (PTR_ERR(rknpu_dev->vdd) != -ENODEV) {
@@ -1701,7 +1032,6 @@ static int rknpu_probe(struct platform_device *pdev)
 		}
 		rknpu_dev->mem = NULL;
 	}
-#endif
 
 	spin_lock_init(&rknpu_dev->lock);
 	spin_lock_init(&rknpu_dev->irq_lock);
@@ -1768,14 +1098,6 @@ static int rknpu_probe(struct platform_device *pdev)
 		LOG_DEV_WARN(dev, "bypass irq handler!\n");
 	}
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-	ret = rknpu_drm_probe(rknpu_dev);
-	if (ret) {
-		LOG_DEV_ERROR(dev, "failed to probe device for rknpu\n");
-		goto err_release_iommu;
-	}
-#endif
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 	rknpu_dev->miscdev.minor = MISC_DYNAMIC_MINOR;
 	rknpu_dev->miscdev.name = "rknpu";
 	rknpu_dev->miscdev.fops = &rknpu_fops;
@@ -1786,24 +1108,16 @@ static int rknpu_probe(struct platform_device *pdev)
 		goto err_remove_drv;
 	}
 
-	rknpu_dev->heap = rk_dma_heap_find("rk-dma-heap-cma");
-	if (!rknpu_dev->heap)
-		dev_info(dev, "no cma heap; using mainline fallback at runtime\n");
-	else
-		rk_dma_heap_set_dev(dev);
 	LOG_DEV_INFO(dev, "Initialized %s: v%d.%d.%d for %s\n", DRIVER_DESC,
 		     DRIVER_MAJOR, DRIVER_MINOR, DRIVER_PATCHLEVEL,
 		     DRIVER_DATE);
-#endif
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_FENCE
 	ret = rknpu_fence_context_alloc(rknpu_dev);
 	if (ret) {
 		LOG_DEV_ERROR(dev,
 			      "failed to allocate fence context for rknpu\n");
 		goto err_remove_drv;
 	}
-#endif
 
 	platform_set_drvdata(pdev, rknpu_dev);
 
@@ -1829,9 +1143,7 @@ static int rknpu_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_detach_pm;
 
-#ifndef FPGA_PLATFORM
 	rknpu_devfreq_init(rknpu_dev);
-#endif
 
 	// set default power put delay to 3s
 	rknpu_dev->power_put_delay = 3000;
@@ -1844,25 +1156,6 @@ static int rknpu_probe(struct platform_device *pdev)
 	}
 	INIT_DEFERRABLE_WORK(&rknpu_dev->power_off_work,
 			     rknpu_power_off_delay_work);
-
-	if (IS_ENABLED(CONFIG_NO_GKI) &&
-	    IS_ENABLED(CONFIG_ROCKCHIP_RKNPU_SRAM) && rknpu_dev->iommu_en) {
-		if (!rknpu_find_sram_resource(rknpu_dev)) {
-			ret = rknpu_mm_create(rknpu_dev->sram_size, PAGE_SIZE,
-					      &rknpu_dev->sram_mm);
-			if (ret != 0)
-				goto err_remove_wq;
-		} else {
-			LOG_DEV_WARN(dev, "could not find sram resource!\n");
-		}
-	}
-
-	if (IS_ENABLED(CONFIG_NO_GKI) && rknpu_dev->iommu_en &&
-	    rknpu_dev->config->nbuf_size > 0) {
-		rknpu_find_nbuf_resource(rknpu_dev);
-		if (rknpu_dev->config->cache_sgt_init != NULL)
-			rknpu_dev->config->cache_sgt_init(rknpu_dev);
-	}
 
 	if (rknpu_dev->iommu_en)
 		rknpu_iommu_init_domain(rknpu_dev);
@@ -1881,14 +1174,8 @@ static int rknpu_probe(struct platform_device *pdev)
 
 	return 0;
 
-err_remove_wq:
-	cancel_delayed_work_sync(&rknpu_dev->power_off_work);
-	destroy_workqueue(rknpu_dev->power_off_wq);
-
 err_devfreq_remove:
-#ifndef FPGA_PLATFORM
 	rknpu_devfreq_remove(rknpu_dev);
-#endif
 	rknpu_power_off(rknpu_dev);
 
 err_detach_pm:
@@ -1903,12 +1190,7 @@ err_detach_pm:
 	pm_runtime_disable(dev);
 
 err_remove_drv:
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-	rknpu_drm_remove(rknpu_dev);
-#endif
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 	misc_deregister(&(rknpu_dev->miscdev));
-#endif
 
 err_release_iommu:
 	if (rknpu_dev->iommu_en) {
@@ -1935,39 +1217,19 @@ static void rknpu_remove(struct platform_device *pdev)
 	rknpu_debugger_remove(rknpu_dev);
 	rknpu_cancel_timer(rknpu_dev);
 
-	if (rknpu_dev->config->cache_sgt_init != NULL) {
-		for (i = 0; i < RKNPU_CACHE_SG_TABLE_NUM; i++) {
-			if (rknpu_dev->cache_sgt[i]) {
-				sg_free_table(rknpu_dev->cache_sgt[i]);
-				kfree(rknpu_dev->cache_sgt[i]);
-				rknpu_dev->cache_sgt[i] = NULL;
-			}
-		}
-	}
-
 	for (i = 0; i < rknpu_dev->config->num_irqs; i++) {
 		WARN_ON(rknpu_dev->subcore_datas[i].job);
 		WARN_ON(!list_empty(&rknpu_dev->subcore_datas[i].todo_list));
 	}
-
-	if (IS_ENABLED(CONFIG_ROCKCHIP_RKNPU_SRAM) && rknpu_dev->sram_mm)
-		rknpu_mm_destroy(rknpu_dev->sram_mm);
 
 	if (rknpu_dev->iommu_en) {
 		rknpu_iommu_free_domains(rknpu_dev);
 		iommu_group_put(rknpu_dev->iommu_group);
 	}
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-	rknpu_drm_remove(rknpu_dev);
-#endif
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 	misc_deregister(&(rknpu_dev->miscdev));
-#endif
 
-#ifndef FPGA_PLATFORM
 	rknpu_devfreq_remove(rknpu_dev);
-#endif
 
 	mutex_lock(&rknpu_dev->power_lock);
 	if (atomic_read(&rknpu_dev->power_refcount) > 0)
@@ -1986,7 +1248,6 @@ static void rknpu_remove(struct platform_device *pdev)
 	pm_runtime_disable(&pdev->dev);
 }
 
-#ifndef FPGA_PLATFORM
 #ifdef CONFIG_PM_SLEEP
 static int rknpu_suspend(struct device *dev)
 {
@@ -2063,7 +1324,6 @@ static const struct dev_pm_ops rknpu_pm_ops = {
 	SET_SYSTEM_SLEEP_PM_OPS(rknpu_suspend, rknpu_resume) SET_RUNTIME_PM_OPS(
 		rknpu_runtime_suspend, rknpu_runtime_resume, NULL)
 };
-#endif
 
 static struct platform_driver rknpu_driver = {
 	.probe = rknpu_probe,
@@ -2071,9 +1331,7 @@ static struct platform_driver rknpu_driver = {
 	.driver = {
 		.owner = THIS_MODULE,
 		.name = "RKNPU",
-#ifndef FPGA_PLATFORM
 		.pm = &rknpu_pm_ops,
-#endif
 		.of_match_table = of_match_ptr(rknpu_of_match),
 	},
 	/* opi5: cores 1 and 2 of mainline's nodes use core 0's IOMMU domain */
@@ -2099,6 +1357,4 @@ MODULE_ALIAS("rockchip-rknpu");
 MODULE_LICENSE("GPL v2");
 MODULE_VERSION(RKNPU_GET_DRV_VERSION_STRING(DRIVER_MAJOR, DRIVER_MINOR,
 					    DRIVER_PATCHLEVEL));
-#if KERNEL_VERSION(5, 16, 0) < LINUX_VERSION_CODE
 MODULE_IMPORT_NS("DMA_BUF");
-#endif

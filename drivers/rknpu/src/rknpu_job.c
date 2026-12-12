@@ -13,7 +13,6 @@
 #include "rknpu_ioctl.h"
 #include "rknpu_drv.h"
 #include "rknpu_reset.h"
-#include "rknpu_gem.h"
 #include "rknpu_fence.h"
 #include "rknpu_mem.h"
 #include "rknpu_iommu.h"
@@ -100,22 +99,12 @@ static int rknpu_get_task_number(struct rknpu_job *job, int core_index)
 
 static void rknpu_job_free(struct rknpu_job *job)
 {
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-	struct rknpu_gem_object *task_obj = NULL;
-
-	task_obj =
-		(struct rknpu_gem_object *)(uintptr_t)job->args->task_obj_addr;
-	if (task_obj)
-		rknpu_gem_object_put(&task_obj->base);
-#endif
 
 	if (job->fence)
 		dma_fence_put(job->fence);
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 	if (job->task_obj)
 		rknpu_mem_put(job->task_obj);
-#endif
 
 	/*
 	 * When args_owner is true, job->args points into the tail of the same
@@ -146,9 +135,6 @@ static inline struct rknpu_job *rknpu_job_alloc(struct rknpu_device *rknpu_dev,
 	struct rknpu_job *job = NULL;
 	int i = 0;
 	bool need_copy = !!(args->flags & RKNPU_JOB_NONBLOCK);
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-	struct rknpu_gem_object *task_obj = NULL;
-#endif
 
 	/*
 	 * For NONBLOCK jobs we need a private copy of args that outlives the
@@ -180,11 +166,6 @@ static inline struct rknpu_job *rknpu_job_alloc(struct rknpu_device *rknpu_dev,
 	for (i = 0; i < RKNPU_MAX_CORES; i++)
 		INIT_LIST_HEAD(&job->head[i]);
 	job->task_obj = task_obj;
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-	task_obj = (struct rknpu_gem_object *)(uintptr_t)args->task_obj_addr;
-	if (task_obj)
-		rknpu_gem_object_get(&task_obj->base);
-#endif
 
 	if (!need_copy) {
 		job->args = args;
@@ -298,13 +279,7 @@ static inline int rknpu_job_subcore_commit_pc(struct rknpu_job *job,
 {
 	struct rknpu_device *rknpu_dev = job->rknpu_dev;
 	struct rknpu_submit *args = job->args;
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-	struct rknpu_gem_object *task_obj =
-		(struct rknpu_gem_object *)(uintptr_t)args->task_obj_addr;
-#endif
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 	struct rknpu_mem_object *task_obj = job->task_obj;
-#endif
 	struct rknpu_task *task_base = NULL;
 	struct rknpu_task *first_task = NULL;
 	struct rknpu_task *last_task = NULL;
@@ -356,14 +331,12 @@ static inline int rknpu_job_subcore_commit_pc(struct rknpu_job *job,
 							task_number;
 	task_end = task_start + task_number - 1;
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 	/* opi5: rknpu_submit checked this; recheck where it is used. */
 	if (task_start < 0 || task_number <= 0 ||
 	    (size_t)task_end >= task_obj->size / sizeof(struct rknpu_task)) {
 		job->ret = -EINVAL;
 		return job->ret;
 	}
-#endif
 
 	task_base = task_obj->kv_addr;
 
@@ -968,13 +941,11 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 	args->timeout = clamp_t(__u32, args->timeout, RKNPU_TIMEOUT_MIN_MS,
 				RKNPU_TIMEOUT_MAX_MS);
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 	if (rknpu_check_tasks(rknpu_dev, args, task_obj->size)) {
 		LOG_ERROR("task range outside the task buffer (%zu bytes)\n",
 			  (size_t)task_obj->size);
 		goto err_put;
 	}
-#endif
 
 	job = rknpu_job_alloc(rknpu_dev, args, task_obj);
 	if (!job) {
@@ -984,7 +955,6 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 	}
 
 	if (args->flags & RKNPU_JOB_FENCE_IN) {
-#ifdef CONFIG_ROCKCHIP_RKNPU_FENCE
 		struct dma_fence *in_fence;
 
 		in_fence = sync_file_get_fence(args->fence_fd);
@@ -1018,27 +988,14 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 			rknpu_job_free(job);
 			return ret;
 		}
-#else
-		LOG_ERROR(
-			"failed to use rknpu fence, please enable rknpu fence config!\n");
-		rknpu_job_free(job);
-		return -EINVAL;
-#endif
 	}
 
 	if (args->flags & RKNPU_JOB_FENCE_OUT) {
-#ifdef CONFIG_ROCKCHIP_RKNPU_FENCE
 		ret = rknpu_fence_alloc(job);
 		if (ret) {
 			rknpu_job_free(job);
 			return ret;
 		}
-#else
-		LOG_ERROR(
-			"failed to use rknpu fence, please enable rknpu fence config!\n");
-		rknpu_job_free(job);
-		return -EINVAL;
-#endif
 	}
 
 	if (args->flags & RKNPU_JOB_NONBLOCK) {
@@ -1079,25 +1036,12 @@ static int rknpu_submit(struct rknpu_device *rknpu_dev,
 	return ret;
 
 err_put:
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 	if (task_obj)
 		rknpu_mem_put(task_obj);
-#endif
 	return ret;
 }
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DRM_GEM
-int rknpu_submit_ioctl(struct drm_device *dev, void *data,
-		       struct drm_file *file_priv)
-{
-	struct rknpu_device *rknpu_dev = dev_get_drvdata(dev->dev);
-	struct rknpu_submit *args = data;
 
-	return rknpu_submit(rknpu_dev, args, NULL);
-}
-#endif
-
-#ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
 int rknpu_submit_ioctl(struct rknpu_device *rknpu_dev,
 		       struct rknpu_session *session,
 		       struct rknpu_submit *args)
@@ -1113,7 +1057,6 @@ int rknpu_submit_ioctl(struct rknpu_device *rknpu_dev,
 	}
 	return rknpu_submit(rknpu_dev, args, task_obj);
 }
-#endif
 
 int rknpu_get_hw_version(struct rknpu_device *rknpu_dev, uint32_t *version)
 {

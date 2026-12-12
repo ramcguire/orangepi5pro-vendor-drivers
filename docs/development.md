@@ -2,7 +2,7 @@
 
 ## Layout
 
-- `drivers/`: `rk-vcodec` (MPP), `rga3` and `rknpu`, each a kernel module's sources. Its `Kbuild` defines its config values, and is the only place they're set. [`drivers/origins.txt`](../drivers/origins.txt) pins the vendor commit each was imported from; each change since is a commit.
+- `drivers/`: `rk-vcodec` (MPP), `rga3` and `rknpu`, each a kernel module's sources. Its `Kbuild` defines its config values, and is the only place they're set. [`drivers/origins.txt`](../drivers/origins.txt) pins the vendor commit MPP and RGA were imported from (rknpu is a fork, no longer tracked); each change since is a commit.
 - `dkms/`, `Makefile`: the package around them (`make deb`, `make install`): maintainer scripts, the boot check, the udev rule, the blacklist, and `overlays/`, the codec and RGA3 nodes.
 - `tests/`: `dkms-check.sh` (the package against Armbian's kernels), `kunit/` (in QEMU) and `abuse/` (for the board).
 - `uboot/`: Armbian's U-Boot with our patches.

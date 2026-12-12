@@ -16,14 +16,11 @@
 /* governor.h not needed: update_devfreq() is declared in <linux/devfreq.h> */
 
 #include "rknpu_drv.h"
-#include "rknpu_mm.h"
 #include "rknpu_reset.h"
 #include "rknpu_debugger.h"
 
 #define RKNPU_DEBUGGER_ROOT_NAME "rknpu"
 
-#if defined(CONFIG_ROCKCHIP_RKNPU_DEBUG_FS) ||                                 \
-	defined(CONFIG_ROCKCHIP_RKNPU_PROC_FS)
 static int rknpu_version_show(struct seq_file *m, void *data)
 {
 	seq_printf(m, "%s: v%d.%d.%d\n", DRIVER_DESC, DRIVER_MAJOR,
@@ -155,9 +152,6 @@ static struct rknpu_debugger_list rknpu_debugger_root_list[] = {
 	{ "volt", rknpu_volt_show, NULL, NULL },
 	{ "delayms", rknpu_power_put_delay_show, NULL, NULL },
 	{ "reset", rknpu_reset_show, NULL, NULL },
-#ifdef CONFIG_ROCKCHIP_RKNPU_SRAM
-	{ "mm", rknpu_mm_dump, NULL, NULL },
-#endif
 };
 
 static int rknpu_debugfs_open(struct inode *inode, struct file *file)
@@ -174,9 +168,7 @@ static const struct file_operations rknpu_debugfs_fops = {
 	.llseek = seq_lseek,
 	.release = single_release,
 };
-#endif /* #if defined(CONFIG_ROCKCHIP_RKNPU_DEBUG_FS) || defined(CONFIG_ROCKCHIP_RKNPU_PROC_FS) */
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_DEBUG_FS
 static int rknpu_debugfs_remove_files(struct rknpu_debugger *debugger)
 {
 	struct rknpu_debugger_node *pos, *q;
@@ -284,153 +276,18 @@ CREATE_FAIL:
 
 	return ret;
 }
-#endif /* #ifdef CONFIG_ROCKCHIP_RKNPU_DEBUG_FS */
 
-#ifdef CONFIG_ROCKCHIP_RKNPU_PROC_FS
-static int rknpu_procfs_open(struct inode *inode, struct file *file)
-{
-#if KERNEL_VERSION(6, 1, 0) > LINUX_VERSION_CODE
-	struct rknpu_debugger_node *node = PDE_DATA(inode);
-#else
-	struct rknpu_debugger_node *node = pde_data(inode);
-#endif
-
-	return single_open(file, node->info_ent->show, node);
-}
-
-static const struct proc_ops rknpu_procfs_fops = {
-	.proc_open = rknpu_procfs_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = single_release,
-};
-
-static int rknpu_procfs_remove_files(struct rknpu_debugger *debugger)
-{
-	struct rknpu_debugger_node *pos, *q;
-	struct list_head *entry_list;
-
-	mutex_lock(&debugger->procfs_lock);
-
-	/* Delete procfs entry list */
-	entry_list = &debugger->procfs_entry_list;
-	list_for_each_entry_safe(pos, q, entry_list, list) {
-		if (pos->pent == NULL)
-			continue;
-		list_del(&pos->list);
-		kfree(pos);
-		pos = NULL;
-	}
-
-	/* Delete all procfs node in this directory */
-	proc_remove(debugger->procfs_dir);
-	debugger->procfs_dir = NULL;
-
-	mutex_unlock(&debugger->procfs_lock);
-
-	return 0;
-}
-
-static int rknpu_procfs_create_files(const struct rknpu_debugger_list *files,
-				     int count, struct proc_dir_entry *root,
-				     struct rknpu_debugger *debugger)
-{
-	int i;
-	struct proc_dir_entry *ent;
-	struct rknpu_debugger_node *tmp;
-
-	for (i = 0; i < count; i++) {
-		tmp = kmalloc(sizeof(struct rknpu_debugger_node), GFP_KERNEL);
-		if (tmp == NULL) {
-			LOG_ERROR("Cannot alloc node path for /proc/%s/%s\n",
-				  RKNPU_DEBUGGER_ROOT_NAME, files[i].name);
-			goto MALLOC_FAIL;
-		}
-
-		tmp->info_ent = &files[i];
-		tmp->debugger = debugger;
-
-		ent = proc_create_data(files[i].name, S_IFREG | S_IRUGO, root,
-				       &rknpu_procfs_fops, tmp);
-		if (!ent) {
-			LOG_ERROR("Cannot create /proc/%s/%s\n",
-				  RKNPU_DEBUGGER_ROOT_NAME, files[i].name);
-			goto CREATE_FAIL;
-		}
-
-		tmp->pent = ent;
-
-		mutex_lock(&debugger->procfs_lock);
-		list_add_tail(&tmp->list, &debugger->procfs_entry_list);
-		mutex_unlock(&debugger->procfs_lock);
-	}
-
-	return 0;
-
-CREATE_FAIL:
-	kfree(tmp);
-MALLOC_FAIL:
-	rknpu_procfs_remove_files(debugger);
-	return -1;
-}
-
-static int rknpu_procfs_remove(struct rknpu_debugger *debugger)
-{
-	rknpu_procfs_remove_files(debugger);
-
-	return 0;
-}
-
-static int rknpu_procfs_init(struct rknpu_debugger *debugger)
-{
-	int ret;
-
-	debugger->procfs_dir = proc_mkdir(RKNPU_DEBUGGER_ROOT_NAME, NULL);
-	if (IS_ERR_OR_NULL(debugger->procfs_dir)) {
-		pr_err("failed on mkdir /proc/%s\n", RKNPU_DEBUGGER_ROOT_NAME);
-		debugger->procfs_dir = NULL;
-		return -EIO;
-	}
-
-	ret = rknpu_procfs_create_files(rknpu_debugger_root_list,
-					ARRAY_SIZE(rknpu_debugger_root_list),
-					debugger->procfs_dir, debugger);
-	if (ret) {
-		pr_err("Could not install rknpu_debugger_root_list procfs\n");
-		goto CREATE_FAIL;
-	}
-
-	return 0;
-
-CREATE_FAIL:
-	rknpu_procfs_remove(debugger);
-
-	return ret;
-}
-#endif /* #ifdef CONFIG_ROCKCHIP_RKNPU_PROC_FS */
 
 int rknpu_debugger_init(struct rknpu_device *rknpu_dev)
 {
-#ifdef CONFIG_ROCKCHIP_RKNPU_DEBUG_FS
 	mutex_init(&rknpu_dev->debugger.debugfs_lock);
 	INIT_LIST_HEAD(&rknpu_dev->debugger.debugfs_entry_list);
 	rknpu_debugfs_init(&rknpu_dev->debugger);
-#endif
-#ifdef CONFIG_ROCKCHIP_RKNPU_PROC_FS
-	mutex_init(&rknpu_dev->debugger.procfs_lock);
-	INIT_LIST_HEAD(&rknpu_dev->debugger.procfs_entry_list);
-	rknpu_procfs_init(&rknpu_dev->debugger);
-#endif
 	return 0;
 }
 
 int rknpu_debugger_remove(struct rknpu_device *rknpu_dev)
 {
-#ifdef CONFIG_ROCKCHIP_RKNPU_DEBUG_FS
 	rknpu_debugfs_remove(&rknpu_dev->debugger);
-#endif
-#ifdef CONFIG_ROCKCHIP_RKNPU_PROC_FS
-	rknpu_procfs_remove(&rknpu_dev->debugger);
-#endif
 	return 0;
 }

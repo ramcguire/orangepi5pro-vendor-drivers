@@ -35,14 +35,10 @@ void rknpu_iommu_dma_unmap_sg(struct device *dev, struct scatterlist *sg,
 
 #if defined(CONFIG_IOMMU_API) && defined(CONFIG_NO_GKI) && !defined(CONFIG_ARM)
 
-#if KERNEL_VERSION(6, 1, 0) <= LINUX_VERSION_CODE
 struct iommu_group {
 	struct kobject kobj;
 	struct kobject *devices_kobj;
 	struct list_head devices;
-#ifdef __ANDROID_COMMON_KERNEL__
-	struct xarray pasid_array;
-#endif
 	struct mutex mutex;
 	void *iommu_data;
 	void (*iommu_data_release)(void *iommu_data);
@@ -55,22 +51,6 @@ struct iommu_group {
 	unsigned int owner_cnt;
 	void *owner;
 };
-#else
-struct iommu_group {
-	struct kobject kobj;
-	struct kobject *devices_kobj;
-	struct list_head devices;
-	struct mutex mutex;
-	struct blocking_notifier_head notifier;
-	void *iommu_data;
-	void (*iommu_data_release)(void *iommu_data);
-	char *name;
-	int id;
-	struct iommu_domain *default_domain;
-	struct iommu_domain *domain;
-	struct list_head entry;
-};
-#endif
 
 int rknpu_iommu_init_domain(struct rknpu_device *rknpu_dev)
 {
@@ -162,9 +142,6 @@ int rknpu_iommu_switch_domain(struct rknpu_device *rknpu_dev, int domain_id)
 		// set domain type to dma domain
 		dst_domain->type |= __IOMMU_DOMAIN_DMA_API;
 		// iommu dma init domain
-#if KERNEL_VERSION(6, 10, 0) > LINUX_VERSION_CODE
-		iommu_setup_dma_ops(rknpu_dev->dev, 0, 1ULL << 32);
-#endif
 
 		rknpu_dev->iommu_domain_id = domain_id;
 		rknpu_dev->iommu_domains[domain_id] = dst_domain;
