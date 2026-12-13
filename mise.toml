@@ -64,9 +64,9 @@ run = "{{vars.docker}} --platform linux/arm64 {{vars.debian}} tests/dkms-check.s
 description = "Build the test kernel and drivers/ against it, and run their KUnit suites and its debug checks in QEMU (tests/kunit/kunit.sh); results in out/kunit/"
 run = "{{vars.armbian}} {{vars.builder}} tests/kunit/kunit.sh /work/test-kernel"
 
-[tasks.vendor-report]
-description = "Markdown report of new vendor commits to the files drivers/ imports, since drivers/origins.txt's pins"
-run = "{{vars.docker}} {{vars.builder}} tools/vendor-report.sh"
+[tasks.vendor-log]
+description = "List Rockchip's MPP and RGA commits since the last review (tools/vendor-log.sh)"
+run = "{{vars.docker}} {{vars.builder}} tools/vendor-log.sh"
 
 [tasks.abuse-tests]
 description = "Build the abuse tests (tests/abuse/) as static arm64 binaries into out/tests/"

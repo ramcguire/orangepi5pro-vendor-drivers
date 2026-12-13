@@ -103,15 +103,6 @@ jobs:
 
       - run: mise run uboot
 
-  # New vendor commits to the files we import, in the run's summary.
-  vendor:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - run: tools/vendor-report.sh >> "$GITHUB_STEP_SUMMARY"
-
   # A scheduled failure opens one issue (or comments on it); the next pass closes it.
   report:
     needs: [lint, kunit, dkms, uboot]
