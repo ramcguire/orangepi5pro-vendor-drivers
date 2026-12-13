@@ -37,7 +37,6 @@
 #define RGA_MALLOC_ERROR		-11
 
 #define SCALE_DOWN_LARGE		1
-#define SCALE_UP_LARGE			1
 
 #define RGA_BUFFER_POOL_SIZE_MAX 40
 
@@ -164,7 +163,6 @@ enum {
 	RGA_OSD_BLEND			= 0x1 << 5,
 	RGA_DITHER			= 0x1 << 6,
 	RGA_MOSAIC			= 0x1 << 7,
-	RGA_YIN_YOUT			= 0x1 << 8,
 	RGA_YUV_HDS			= 0x1 << 9,
 	RGA_YUV_VDS			= 0x1 << 10,
 	RGA_OSD				= 0x1 << 11,
@@ -620,11 +618,6 @@ struct rga_interp {
 	uint8_t verti:4;
 };
 
-struct rga_iommu_prefetch {
-	uint32_t y_threshold;
-	uint32_t uv_threshold;
-};
-
 struct rga_rgba5551_alpha {
 	uint16_t flags;
 	uint8_t alpha0;
@@ -885,16 +878,12 @@ struct rga2_req {
 	/* RGA2 1106 add */
 	struct rga_mosaic_info mosaic_info;
 
-	uint8_t yin_yout_en;
-
 	uint8_t uvhds_mode;
 	uint8_t uvvds_mode;
 
 	struct rga_osd_info osd_info;
 
 	struct rga_interp interp;
-
-	struct rga_iommu_prefetch iommu_prefetch;
 
 	struct rga_rgba5551_alpha rgba5551_alpha;
 
@@ -964,30 +953,6 @@ struct rga3_req {
 	u8 rgb2yuv_mode;
 };
 
-struct rga_video_frame_info {
-	uint32_t x_offset;
-	uint32_t y_offset;
-	uint32_t width;
-	uint32_t height;
-	uint32_t format;
-	uint32_t vir_w;
-	uint32_t vir_h;
-	uint32_t rd_mode;
-};
-
-struct rga_mpi_job_t {
-	struct dma_buf *dma_buf_src0;
-	struct dma_buf *dma_buf_src1;
-	struct dma_buf *dma_buf_dst;
-
-	struct rga_video_frame_info *src;
-	struct rga_video_frame_info *pat;
-	struct rga_video_frame_info *dst;
-	struct rga_video_frame_info *output;
-
-	int ctx_id;
-};
-
 struct rga_user_request {
 	uint64_t task_ptr;
 	uint32_t task_num;
@@ -1001,7 +966,5 @@ struct rga_user_request {
 
 	uint8_t reservr[120];
 };
-
-int rga_mpi_commit(struct rga_mpi_job_t *mpi_job);
 
 #endif /*_RGA_DRIVER_H_*/

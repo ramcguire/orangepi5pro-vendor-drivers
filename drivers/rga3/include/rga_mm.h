@@ -52,7 +52,6 @@ dma_addr_t rga_mm_lookup_iova(struct rga_internal_buffer *buffer);
 struct sg_table *rga_mm_lookup_sgt(struct rga_internal_buffer *buffer);
 
 void rga_mm_dump_buffer(struct rga_internal_buffer *dump_buffer);
-void rga_mm_dump_info(struct rga_mm *session);
 
 int rga_mm_map_job_info(struct rga_job *job);
 void rga_mm_unmap_job_info(struct rga_job *job);

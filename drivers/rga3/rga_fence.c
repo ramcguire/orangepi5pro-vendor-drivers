@@ -104,17 +104,6 @@ struct dma_fence *rga_get_dma_fence_from_fd(int fence_fd)
 	return fence;
 }
 
-int rga_dma_fence_wait(struct dma_fence *fence)
-{
-	int ret = 0;
-
-	ret = dma_fence_wait(fence, true);
-
-	dma_fence_put(fence);
-
-	return ret;
-}
-
 int rga_dma_fence_add_callback(struct dma_fence *fence, dma_fence_func_t func, void *private)
 {
 	int ret;

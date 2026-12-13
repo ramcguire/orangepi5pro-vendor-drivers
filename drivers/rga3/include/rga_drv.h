@@ -498,6 +498,4 @@ int rga_power_disable(struct rga_scheduler_t *scheduler);
 int rga_session_put(struct rga_session *session);
 void rga_session_get(struct rga_session *session);
 
-int rga_kernel_commit(struct rga_req *cmd);
-
 #endif /* __LINUX_RGA_FENCE_H_ */

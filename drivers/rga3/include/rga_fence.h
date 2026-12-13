@@ -27,7 +27,6 @@ void rga_fence_context_remove(struct rga_fence_context **ctx);
 struct dma_fence *rga_dma_fence_alloc(void);
 int rga_dma_fence_get_fd(struct dma_fence *fence);
 struct dma_fence *rga_get_dma_fence_from_fd(int fence_fd);
-int rga_dma_fence_wait(struct dma_fence *fence);
 int rga_dma_fence_add_callback(struct dma_fence *fence, dma_fence_func_t func, void *private);
 
 static inline void rga_dma_fence_put(struct dma_fence *fence)

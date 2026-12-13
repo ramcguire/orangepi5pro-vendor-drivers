@@ -20,9 +20,6 @@ enum rga_hw_support_format_index {
 	RGA_RASTER_INDEX,
 	RGA_AFBC16x16_INDEX,
 	RGA_TILE8x8_INDEX,
-	RGA_TILE4x4_INDEX,
-	RGA_RKFBC64x4_INDEX,
-	RGA_AFBC32x8_INDEX,
 	RGA_FORMAT_INDEX_BUTT,
 };
 
@@ -52,7 +49,6 @@ struct rga_rect_range {
 };
 
 struct rga_hw_data {
-	uint32_t version;
 	uint32_t feature;
 
 	uint32_t csc_r2y_mode;
@@ -77,12 +73,6 @@ struct rga_hw_data {
 
 extern const struct rga_hw_data rga3_data;
 extern const struct rga_hw_data rga2e_data;
-extern const struct rga_hw_data rga2e_1106_data;
-extern const struct rga_hw_data rga2e_3506_data;
-extern const struct rga_hw_data rga2e_iommu_data;
-extern const struct rga_hw_data rga2p_iommu_data;
-extern const struct rga_hw_data rga2p_lite_1103b_data;
-extern const struct rga_hw_data rga2p_iommu_non_fbc_data;
 
 #define rga_hw_has_issue(scheduler, issue) test_bit(issue, &((scheduler)->hw_issues_mask))
 #define rga_hw_set_issue_mask(scheduler, issue) set_bit(issue, &((scheduler)->hw_issues_mask))

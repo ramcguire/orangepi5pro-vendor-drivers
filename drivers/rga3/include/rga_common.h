@@ -23,11 +23,6 @@
 #define rga_err(fmt, args...) \
 	pr_err("%-6d %-6d: " fmt, get_current()->tgid, get_current()->pid, ##args)
 
-#define rga_dev_log(dev, fmt, args...) \
-	dev_info(dev, "%-6d %-6d: " fmt, current->tgid, current->pid, ##args)
-#define rga_dev_err(dev, fmt, args...) \
-	dev_err(dev, "%-6d %-6d: " fmt, current->tgid, current->pid, ##args)
-
 #define rga_job_log(job, fmt, args...) \
 	pr_info("%-6d %-6d: ID[%d]: " fmt, job->session->tgid, job->pid, job->request_id, ##args)
 #define rga_job_err(job, fmt, args...) \
@@ -51,15 +46,12 @@ bool rga_is_rgb_format(uint32_t format);
 bool rga_is_yuv_format(uint32_t format);
 bool rga_is_alpha_format(uint32_t format);
 bool rga_is_yuv420_packed_format(uint32_t format);
-bool rga_is_yuv420_planar_format(uint32_t format);
 bool rga_is_yuv420_semi_planar_format(uint32_t format);
 bool rga_is_yuv422_packed_format(uint32_t format);
-bool rga_is_yuv422_planar_format(uint32_t format);
 bool rga_is_yuv422_semi_planar_format(uint32_t format);
 bool rga_is_yuv8bit_format(uint32_t format);
 bool rga_is_yuv10bit_format(uint32_t format);
 bool rga_is_yuv422p_format(uint32_t format);
-bool rga_is_only_y_format(uint32_t format);
 
 int rga_get_format_bits(uint32_t format);
 int rga_get_pixel_stride_from_format(uint32_t format);

@@ -12,44 +12,6 @@
 #include "rga_common.h"
 #include "rga_hw_config.h"
 
-int rga_user_memory_check(struct page **pages, u32 w, u32 h, u32 format, int flag)
-{
-	int bits;
-	void *vaddr = NULL;
-	int taipage_num;
-	int taidata_num;
-	int *tai_vaddr = NULL;
-
-	bits = rga_get_format_bits(format);
-	if (bits < 0)
-		return -1;
-
-	taipage_num = w * h * bits / 8 / (1024 * 4);
-	taidata_num = w * h * bits / 8 % (1024 * 4);
-	if (taidata_num == 0) {
-		vaddr = kmap(pages[taipage_num - 1]);
-		tai_vaddr = (int *)vaddr + 1023;
-	} else {
-		vaddr = kmap(pages[taipage_num]);
-		tai_vaddr = (int *)vaddr + taidata_num / 4 - 1;
-	}
-
-	if (flag == 1) {
-		rga_log("src user memory check\n");
-		rga_log("tai data is %d\n", *tai_vaddr);
-	} else {
-		rga_log("dst user memory check\n");
-		rga_log("tai data is %d\n", *tai_vaddr);
-	}
-
-	if (taidata_num == 0)
-		kunmap(pages[taipage_num - 1]);
-	else
-		kunmap(pages[taipage_num]);
-
-	return 0;
-}
-
 int rga_set_mmu_base(struct rga_job *job, struct rga2_req *req)
 {
 	if (job->src_buffer.page_table) {
@@ -219,39 +181,6 @@ void rga_mmu_base_free(struct rga_mmu_base **mmu_base)
 	*mmu_base = NULL;
 }
 
-static int __maybe_unused rga_iommu_intr_fault_handler(struct iommu_domain *iommu,
-					struct device *iommu_dev,
-					unsigned long iova, int status, void *arg)
-{
-	struct rga_scheduler_t *scheduler = (struct rga_scheduler_t *)arg;
-	struct rga_job *job = scheduler->running_job;
-
-	if (job == NULL)
-		return 0;
-
-	rga_err("IOMMU intr fault, IOVA[0x%lx], STATUS[0x%x]\n", iova, status);
-	if (scheduler->ops->irq)
-		scheduler->ops->irq(scheduler);
-
-	/* iommu interrupts on rga2 do not affect rga2 itself. */
-	if (!test_bit(RGA_JOB_STATE_INTR_ERR, &job->state)) {
-		set_bit(RGA_JOB_STATE_INTR_ERR, &job->state);
-		scheduler->ops->soft_reset(scheduler);
-	}
-
-	if (status & RGA_IOMMU_IRQ_PAGE_FAULT) {
-		rga_err("RGA IOMMU: page fault! Please check the memory size.\n");
-		job->ret = -EACCES;
-	} else if (status & RGA_IOMMU_IRQ_BUS_ERROR) {
-		rga_err("RGA IOMMU: bus error! Please check if the memory is invalid or has been freed.\n");
-		job->ret = -EACCES;
-	} else {
-		rga_err("RGA IOMMU: Wrong IOMMU interrupt signal!\n");
-	}
-
-	return 0;
-}
-
 int rga_iommu_detach(struct rga_iommu_info *info)
 {
 	if (!info)
@@ -304,16 +233,6 @@ err_put_group:
 		iommu_group_put(group);
 
 	return ERR_PTR(ret);
-}
-
-int rga_iommu_remove(struct rga_iommu_info *info)
-{
-	if (!info)
-		return 0;
-
-	iommu_group_put(info->group);
-
-	return 0;
 }
 
 int rga_iommu_bind(void)
