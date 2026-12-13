@@ -219,11 +219,7 @@ static void RGA2_reg_get_param(unsigned char *base, struct rga2_req *msg)
 			*bRGA_SRC_X_FACTOR |= ((param_x & 0xffff) << 0);
 		}
 	} else if (sw < dw) {
-#if SCALE_UP_LARGE
 		param_x = ((sw - 1) << 16) / (dw - 1);
-#else
-		param_x = ((sw) << 16) / (dw);
-#endif
 		*bRGA_SRC_X_FACTOR |= ((param_x & 0xffff) << 16);
 	} else {
 		*bRGA_SRC_X_FACTOR = 0;	//((1 << 14) << 16) | (1 << 14);
@@ -257,11 +253,7 @@ static void RGA2_reg_get_param(unsigned char *base, struct rga2_req *msg)
 			*bRGA_SRC_Y_FACTOR |= ((param_y & 0xffff) << 0);
 		}
 	} else if (sh < dh) {
-#if SCALE_UP_LARGE
 		param_y = ((sh - 1) << 16) / (dh - 1);
-#else
-		param_y = ((sh) << 16) / (dh);
-#endif
 		*bRGA_SRC_Y_FACTOR |= ((param_y & 0xffff) << 16);
 	} else {
 		*bRGA_SRC_Y_FACTOR = 0;	//((1 << 14) << 16) | (1 << 14);
@@ -301,37 +293,6 @@ static void RGA2_set_mode_ctrl(u8 *base, struct rga2_req *msg)
 	reg = ((reg & (~m_RGA2_MODE_CTRL_SW_MOSAIC_EN)) |
 	       (s_RGA2_MODE_CTRL_SW_MOSAIC_EN(msg->mosaic_info.enable)));
 
-	reg = ((reg & (~m_RGA2_MODE_CTRL_SW_YIN_YOUT_EN)) |
-	       (s_RGA2_MODE_CTRL_SW_YIN_YOUT_EN(msg->yin_yout_en)));
-
-	if (msg->src.rd_mode == RGA_TILE4x4_MODE)
-		reg = ((reg & (~m_RGA2_MODE_CTRL_SW_TILE4x4_IN_EN)) |
-		       (s_RGA2_MODE_CTRL_SW_TILE4x4_IN_EN(1)));
-
-	if (msg->dst.rd_mode == RGA_TILE4x4_MODE)
-		reg = ((reg & (~m_RGA2_MODE_CTRL_SW_TILE4x4_OUT_EN)) |
-		       (s_RGA2_MODE_CTRL_SW_TILE4x4_OUT_EN(1)));
-
-	switch (RGA2_IOMMU_PREFETCH_SIZE) {
-	case 0x20000: /* 128k */
-		reg = ((reg & (~m_RGA2_MODE_CTRL_SW_TABLE_PRE_FETCH_MODE)) |
-		       (s_RGA2_MODE_CTRL_SW_TABLE_PRE_FETCH_MODE(0)));
-		break;
-	case 0x30000: /* 256k */
-		reg = ((reg & (~m_RGA2_MODE_CTRL_SW_TABLE_PRE_FETCH_MODE)) |
-		       (s_RGA2_MODE_CTRL_SW_TABLE_PRE_FETCH_MODE(1)));
-		break;
-	case 0x10000: /* 64k */
-	default:
-		reg = ((reg & (~m_RGA2_MODE_CTRL_SW_TABLE_PRE_FETCH_MODE)) |
-		       (s_RGA2_MODE_CTRL_SW_TABLE_PRE_FETCH_MODE(2)));
-		break;
-	}
-
-	if (msg->src.rd_mode == RGA_RKFBC_MODE || msg->src.rd_mode == RGA_AFBC32x8_MODE)
-		reg = ((reg & (~m_RGA2_MODE_CTRL_SW_FBC_IN_EN)) |
-		       (s_RGA2_MODE_CTRL_SW_FBC_IN_EN(1)));
-
 	reg = ((reg & (~m_RGA2_MODE_CTRL_SW_OSD_E)) |
 	       (s_RGA2_MODE_CTRL_SW_OSD_E(msg->osd_info.enable)));
 
@@ -350,10 +311,6 @@ static void RGA2_set_reg_src_info(u8 *base, struct rga2_req *msg)
 	u32 *bRGA_SRC_ACT_INFO;
 	u32 *bRGA_MASK_ADDR;
 	u32 *bRGA_SRC_TR_COLOR0, *bRGA_SRC_TR_COLOR1;
-	u32 *bRGA_FBCIN_HEAD_BASE;
-	u32 *bRGA_FBCIN_PAYL_BASE;
-	u32 *bRGA_FBCIN_OFF;
-	u32 *bRGA_FBCIN_HEAD_VIR_INFO;
 
 	u8 disable_uv_channel_en = 0;
 
@@ -383,12 +340,6 @@ static void RGA2_set_reg_src_info(u8 *base, struct rga2_req *msg)
 	u8 hsd_scale_mode = 0;
 	u8 scale_w_flag, scale_h_flag;
 	u32 yrgb_offset = 0, uv_offset = 0, v_offset = 0;
-	u32 tile_x_offset = 0;
-	u32 tile_y_offset = 0;
-	u32 tile_block_size;
-
-	u32 fbc_fmt = 0, fbc_mode = 0;
-	u32 head_base_addr, payload_base_addr;
 
 	bRGA_SRC_INFO = (u32 *) (base + RGA2_SRC_INFO_OFFSET);
 
@@ -403,11 +354,6 @@ static void RGA2_set_reg_src_info(u8 *base, struct rga2_req *msg)
 
 	bRGA_SRC_TR_COLOR0 = (u32 *) (base + RGA2_SRC_TR_COLOR0_OFFSET);
 	bRGA_SRC_TR_COLOR1 = (u32 *) (base + RGA2_SRC_TR_COLOR1_OFFSET);
-
-	bRGA_FBCIN_HEAD_BASE = (u32 *) (base + RGA2_FBCIN_HEAD_BASE_OFFSET);
-	bRGA_FBCIN_PAYL_BASE = (u32 *) (base + RGA2_FBCIN_PAYL_BASE_OFFSET);
-	bRGA_FBCIN_OFF = (u32 *) (base + RGA2_FBCIN_OFF_OFFSET);
-	bRGA_FBCIN_HEAD_VIR_INFO = (u32 *) (base + RGA2_FBCIN_HEAD_VIR_INFO_OFFSET);
 
 	{
 		rotate_mode = msg->rotate_mode & 0x3;
@@ -719,8 +665,7 @@ static void RGA2_set_reg_src_info(u8 *base, struct rga2_req *msg)
 
 	case RGA_FORMAT_YCbCr_400:
 		src0_format = 0x8;
-		/* When Yin_Yout is enabled, no need to go through the software. */
-		disable_uv_channel_en = msg->yin_yout_en ? false : true;
+		disable_uv_channel_en = true;
 		xdiv = 1;
 		ydiv = 1;
 		break;
@@ -740,136 +685,29 @@ static void RGA2_set_reg_src_info(u8 *base, struct rga2_req *msg)
 		break;
 	};
 
-	switch (msg->src.rd_mode) {
-	case RGA_RASTER_MODE:
-		if (msg->src.format == RGA_FORMAT_YCbCr_420_SP_10B ||
-		    msg->src.format == RGA_FORMAT_YCrCb_420_SP_10B ||
-		    msg->src.format == RGA_FORMAT_YCbCr_422_SP_10B ||
-		    msg->src.format == RGA_FORMAT_YCrCb_422_SP_10B)
-			/*
-			 * Legacy: implicit semantics exist here, 10bit format
-			 * width_stride equals byte_stride.
-			 */
-			byte_stride = msg->src.vir_w;
-		else
-			byte_stride = msg->src.vir_w * pixel_width * pixel_depth / 8;
+	if (msg->src.format == RGA_FORMAT_YCbCr_420_SP_10B ||
+	    msg->src.format == RGA_FORMAT_YCrCb_420_SP_10B ||
+	    msg->src.format == RGA_FORMAT_YCbCr_422_SP_10B ||
+	    msg->src.format == RGA_FORMAT_YCrCb_422_SP_10B)
+		/*
+		 * Legacy: implicit semantics exist here, 10bit format
+		 * width_stride equals byte_stride.
+		 */
+		byte_stride = msg->src.vir_w;
+	else
+		byte_stride = msg->src.vir_w * pixel_width * pixel_depth / 8;
 
-		stride = ALIGN(byte_stride, 4);
-		uv_stride = ALIGN(msg->src.vir_w / xdiv * plane_width, 4);
+	stride = ALIGN(byte_stride, 4);
+	uv_stride = ALIGN(msg->src.vir_w / xdiv * plane_width, 4);
 
-		yrgb_offset = msg->src.y_offset * stride +
-			msg->src.x_offset * pixel_width * pixel_depth / 8;
-		uv_offset = (msg->src.y_offset / ydiv) * uv_stride +
-			    (msg->src.x_offset / xdiv * plane_width * pixel_depth / 8);
-		v_offset = uv_offset;
+	yrgb_offset = msg->src.y_offset * stride +
+		msg->src.x_offset * pixel_width * pixel_depth / 8;
+	uv_offset = (msg->src.y_offset / ydiv) * uv_stride +
+		    (msg->src.x_offset / xdiv * plane_width * pixel_depth / 8);
+	v_offset = uv_offset;
 
-		break;
-
-	case RGA_TILE4x4_MODE:
-		switch (msg->src.format) {
-		case RGA_FORMAT_YCbCr_400:
-			tile_block_size = 16;
-			break;
-		case RGA_FORMAT_YCbCr_420_SP:
-		case RGA_FORMAT_YCrCb_420_SP:
-			tile_block_size = 24;
-			break;
-		case RGA_FORMAT_YCbCr_422_SP:
-		case RGA_FORMAT_YCrCb_422_SP:
-			tile_block_size = 32;
-			break;
-		case RGA_FORMAT_YCbCr_444_SP:
-		case RGA_FORMAT_YCrCb_444_SP:
-			tile_block_size = 48;
-			break;
-		case RGA_FORMAT_YCbCr_420_SP_10B:
-		case RGA_FORMAT_YCrCb_420_SP_10B:
-			tile_block_size = 30;
-			break;
-		case RGA_FORMAT_YCbCr_422_SP_10B:
-		case RGA_FORMAT_YCrCb_422_SP_10B:
-			tile_block_size = 40;
-			break;
-		default:
-			tile_block_size = 16;
-			break;
-		}
-
-		stride = ALIGN((u32)((msg->src.vir_w * pixel_width) * (tile_block_size / 4)), 4);
-
-		yrgb_offset = (u32)((msg->src.y_offset / 4) * stride +
-			      (msg->src.x_offset / 4) * pixel_width * tile_block_size);
-		uv_offset = 0;
-		v_offset = 0;
-
-		tile_x_offset = (msg->src.x_offset % 4) & 0x3;
-		tile_y_offset = (msg->src.y_offset % 4) & 0x3;
-
-		break;
-
-	case RGA_RKFBC_MODE:
-		switch (msg->src.format) {
-		case RGA_FORMAT_YCbCr_420_SP:
-		case RGA_FORMAT_YCrCb_420_SP:
-		case RGA_FORMAT_YCbCr_420_SP_10B:
-		case RGA_FORMAT_YCrCb_420_SP_10B:
-			fbc_fmt = 0x0;
-			break;
-		case RGA_FORMAT_YCbCr_422_SP:
-		case RGA_FORMAT_YCrCb_422_SP:
-		case RGA_FORMAT_YCbCr_422_SP_10B:
-		case RGA_FORMAT_YCrCb_422_SP_10B:
-			fbc_fmt = 0x1;
-			break;
-		case RGA_FORMAT_YCbCr_444_SP:
-		case RGA_FORMAT_YCrCb_444_SP:
-			fbc_fmt = 0x2;
-			break;
-		}
-
-		fbc_mode = 0x0;
-		head_base_addr = msg->src.yrgb_addr;
-		payload_base_addr = head_base_addr;
-		stride = ALIGN(msg->src.vir_w, 64) / 64 * 4;
-
-		break;
-
-	case RGA_AFBC32x8_MODE:
-		switch (msg->src.format) {
-		case RGA_FORMAT_RGBA_8888:
-		case RGA_FORMAT_BGRA_8888:
-		case RGA_FORMAT_ARGB_8888:
-		case RGA_FORMAT_ABGR_8888:
-		case RGA_FORMAT_RGBX_8888:
-		case RGA_FORMAT_BGRX_8888:
-		case RGA_FORMAT_XRGB_8888:
-		case RGA_FORMAT_XBGR_8888:
-			fbc_fmt = 0x0;
-			break;
-		case RGA_FORMAT_RGB_888:
-		case RGA_FORMAT_BGR_888:
-			fbc_fmt = 0x1;
-			break;
-		}
-
-		fbc_mode = 0x1;
-		head_base_addr = msg->src.yrgb_addr;
-		payload_base_addr = head_base_addr;
-		stride = ALIGN(msg->src.vir_w, 32) / 32 * 4;
-
-		break;
-	}
-
-	if (msg->src.rd_mode == RGA_RKFBC_MODE || msg->src.rd_mode == RGA_AFBC32x8_MODE) {
-		reg = ((reg & (~m_RGA2_SRC_INFO_SW_FBCIN_MODE)) |
-		       (s_RGA2_SRC_INFO_SW_FBCIN_MODE(fbc_mode)));
-
-		reg = ((reg & (~m_RGA2_SRC_INFO_SW_FBCIN_FMT)) |
-		       (s_RGA2_SRC_INFO_SW_FBCIN_FMT(fbc_fmt)));
-	} else {
-		reg = ((reg & (~m_RGA2_SRC_INFO_SW_SRC_FMT)) |
-		       (s_RGA2_SRC_INFO_SW_SRC_FMT(src0_format)));
-	}
+	reg = ((reg & (~m_RGA2_SRC_INFO_SW_SRC_FMT)) |
+	       (s_RGA2_SRC_INFO_SW_SRC_FMT(src0_format)));
 
 	reg =
 		((reg & (~m_RGA2_SRC_INFO_SW_SW_SRC_RB_SWAP)) |
@@ -934,39 +772,30 @@ static void RGA2_set_reg_src_info(u8 *base, struct rga2_req *msg)
 	       (s_RGA2_SRC_INFO_SW_SW_HSD_MODE_SEL((hsd_scale_mode))));
 
 	*bRGA_SRC_INFO = reg;
-	if (msg->src.rd_mode == RGA_RKFBC_MODE || msg->src.rd_mode == RGA_AFBC32x8_MODE) {
-		*bRGA_FBCIN_HEAD_BASE = head_base_addr;
-		*bRGA_FBCIN_PAYL_BASE = payload_base_addr;
-		*bRGA_FBCIN_HEAD_VIR_INFO = stride;
-		*bRGA_FBCIN_OFF = msg->src.x_offset | (msg->src.y_offset << 16);
-		*bRGA_SRC_ACT_INFO = (msg->src.act_w - 1) | ((msg->src.act_h - 1) << 16);
+	*bRGA_SRC_BASE0 = (u32)(msg->src.yrgb_addr + yrgb_offset);
+	if (disable_uv_channel_en == 1) {
+		/*
+		 * When Y400 as the input format, because the current RGA does
+		 * not support closing the access of the UV channel, the address
+		 * of the UV channel access is equal to the address of
+		 * the Y channel access to ensure that the UV channel can access,
+		 * preventing the RGA hardware from reporting errors.
+		 */
+		*bRGA_SRC_BASE1 = *bRGA_SRC_BASE0;
+		*bRGA_SRC_BASE2 = *bRGA_SRC_BASE0;
 	} else {
-		*bRGA_SRC_BASE0 = (u32)(msg->src.yrgb_addr + yrgb_offset);
-		if (disable_uv_channel_en == 1) {
-			/*
-			 * When Y400 as the input format, because the current RGA does
-			 * not support closing the access of the UV channel, the address
-			 * of the UV channel access is equal to the address of
-			 * the Y channel access to ensure that the UV channel can access,
-			 * preventing the RGA hardware from reporting errors.
-			 */
-			*bRGA_SRC_BASE1 = *bRGA_SRC_BASE0;
-			*bRGA_SRC_BASE2 = *bRGA_SRC_BASE0;
-		} else {
-			*bRGA_SRC_BASE1 = (u32)(msg->src.uv_addr + uv_offset);
-			*bRGA_SRC_BASE2 = (u32)(msg->src.v_addr + v_offset);
-		}
-
-		//mask_stride = ((msg->src0_act.width + 31) & ~31) >> 5;
-		mask_stride = msg->rop_mask_stride;
-		*bRGA_SRC_VIR_INFO = (stride >> 2) | (mask_stride << 16);
-
-		*bRGA_SRC_ACT_INFO =
-			(msg->src.act_w - 1) | ((msg->src.act_h - 1) << 16) |
-			tile_x_offset << 14 | tile_y_offset << 30;
-
-		*bRGA_MASK_ADDR = (u32) msg->rop_mask_addr;
+		*bRGA_SRC_BASE1 = (u32)(msg->src.uv_addr + uv_offset);
+		*bRGA_SRC_BASE2 = (u32)(msg->src.v_addr + v_offset);
 	}
+
+	//mask_stride = ((msg->src0_act.width + 31) & ~31) >> 5;
+	mask_stride = msg->rop_mask_stride;
+	*bRGA_SRC_VIR_INFO = (stride >> 2) | (mask_stride << 16);
+
+	*bRGA_SRC_ACT_INFO =
+		(msg->src.act_w - 1) | ((msg->src.act_h - 1) << 16);
+
+	*bRGA_MASK_ADDR = (u32) msg->rop_mask_addr;
 
 	RGA2_reg_get_param(base, msg);
 
@@ -981,7 +810,6 @@ static void RGA2_set_reg_dst_info(u8 *base, struct rga2_req *msg)
 	u32 *bRGA_DST_INFO;
 	u32 *bRGA_DST_BASE0, *bRGA_DST_BASE1, *bRGA_DST_BASE2,
 		*bRGA_SRC_BASE3;
-	u32 *bRGA_TILE4x4_OUT_BASE;
 	u32 *bRGA_DST_VIR_INFO;
 	u32 *bRGA_DST_ACT_INFO;
 
@@ -1020,9 +848,6 @@ static void RGA2_set_reg_dst_info(u8 *base, struct rga2_req *msg)
 	u32 u_lt_addr = 0, u_ld_addr = 0, u_rt_addr = 0, u_rd_addr = 0;
 	u32 v_lt_addr = 0, v_ld_addr = 0, v_rt_addr = 0, v_rd_addr = 0;
 	u32 yrgb_offset = 0, uv_offset = 0, v_offset = 0;
-	u32 tile_x_offset = 0;
-	u32 tile_y_offset = 0;
-	u32 tile_block_size;
 
 	dpw = 1;
 	x_div = y_div = 1;
@@ -1036,7 +861,6 @@ static void RGA2_set_reg_dst_info(u8 *base, struct rga2_req *msg)
 	bRGA_DST_BASE0 = (u32 *) (base + RGA2_DST_BASE0_OFFSET);
 	bRGA_DST_BASE1 = (u32 *) (base + RGA2_DST_BASE1_OFFSET);
 	bRGA_DST_BASE2 = (u32 *) (base + RGA2_DST_BASE2_OFFSET);
-	bRGA_TILE4x4_OUT_BASE = (u32 *) (base + RGA2_TILE4x4_OUT_BASE_OFFSET);
 
 	bRGA_SRC_BASE3 = (u32 *) (base + RGA2_SRC_BASE3_OFFSET);
 
@@ -1509,120 +1333,56 @@ static void RGA2_set_reg_dst_info(u8 *base, struct rga2_req *msg)
 	/* Warning */
 	line_width_real = dst_fmt_y4_en ? ((msg->dst.act_w) >> 1) : msg->dst.act_w;
 
-	switch (msg->dst.rd_mode) {
-	case RGA_RASTER_MODE:
-		d_stride = ALIGN(msg->dst.vir_w * dpw, 4);
-		/* Y4 output will HALF */
-		if (dst_fmt_y4_en)
-			d_stride = ALIGN(d_stride, 2) >> 1;
-		d_uv_stride = ALIGN(d_stride / x_div * plane_width, 4);
+	d_stride = ALIGN(msg->dst.vir_w * dpw, 4);
+	/* Y4 output will HALF */
+	if (dst_fmt_y4_en)
+		d_stride = ALIGN(d_stride, 2) >> 1;
+	d_uv_stride = ALIGN(d_stride / x_div * plane_width, 4);
 
-		yrgb_offset = msg->dst.y_offset * d_stride + msg->dst.x_offset * dpw;
-		uv_offset = (msg->dst.y_offset / y_div) * d_uv_stride +
-			    (msg->dst.x_offset / x_div * plane_width);
-		v_offset = uv_offset;
+	yrgb_offset = msg->dst.y_offset * d_stride + msg->dst.x_offset * dpw;
+	uv_offset = (msg->dst.y_offset / y_div) * d_uv_stride +
+		    (msg->dst.x_offset / x_div * plane_width);
+	v_offset = uv_offset;
 
-		yrgb_addr = (u32)msg->dst.yrgb_addr + yrgb_offset;
-		u_addr = (u32)msg->dst.uv_addr + uv_offset;
-		v_addr = (u32)msg->dst.v_addr + v_offset;
+	yrgb_addr = (u32)msg->dst.yrgb_addr + yrgb_offset;
+	u_addr = (u32)msg->dst.uv_addr + uv_offset;
+	v_addr = (u32)msg->dst.v_addr + v_offset;
 
-		y_lt_addr = yrgb_addr;
-		u_lt_addr = u_addr;
-		v_lt_addr = v_addr;
+	y_lt_addr = yrgb_addr;
+	u_lt_addr = u_addr;
+	v_lt_addr = v_addr;
 
-		/*
-		 * YUV packet mode is a new format, and the write behavior during
-		 * rotation is different from the old format.
-		 */
-		if (rga_is_yuv422_packed_format(msg->dst.format)) {
-			y_ld_addr = yrgb_addr + (msg->dst.act_h - 1) * (d_stride);
-			y_rt_addr = yrgb_addr + (msg->dst.act_w * 2 - 1);
-			y_rd_addr = y_ld_addr + (msg->dst.act_w * 2 - 1);
-		} else if (rga_is_yuv420_packed_format(msg->dst.format)) {
-			y_ld_addr = (u32)msg->dst.yrgb_addr +
-				((msg->dst.y_offset + (msg->dst.act_h - 1)) * d_stride) +
-				msg->dst.x_offset;
-			y_rt_addr = yrgb_addr + (msg->dst.act_w * 2 - 1);
-			y_rd_addr = y_ld_addr + (msg->dst.act_w - 1);
-		} else {
-			/* 270 degree & Mirror V */
-			y_ld_addr = yrgb_addr + (msg->dst.act_h - 1) * (d_stride);
-			/* 90 degree & Mirror H */
-			y_rt_addr = yrgb_addr + (line_width_real - 1) * dpw;
-			/* 180 degree */
-			y_rd_addr = y_ld_addr + (line_width_real - 1) * dpw;
-		}
-
-		u_ld_addr = u_addr + ((msg->dst.act_h / y_div) - 1) * (d_uv_stride);
-		v_ld_addr = v_addr + ((msg->dst.act_h / y_div) - 1) * (d_uv_stride);
-
-		u_rt_addr = u_addr + (msg->dst.act_w / x_div * plane_width) - 1;
-		v_rt_addr = v_addr + (msg->dst.act_w / x_div * plane_width) - 1;
-
-		u_rd_addr = u_ld_addr + (msg->dst.act_w / x_div * plane_width) - 1;
-		v_rd_addr = v_ld_addr + (msg->dst.act_w / x_div * plane_width) - 1;
-
-		break;
-
-	case RGA_TILE4x4_MODE:
-		switch (msg->dst.format) {
-		case RGA_FORMAT_YCbCr_400:
-			tile_block_size = 16;
-			break;
-		case RGA_FORMAT_YCbCr_420_SP:
-		case RGA_FORMAT_YCrCb_420_SP:
-			tile_block_size = 24;
-			break;
-		case RGA_FORMAT_YCbCr_422_SP:
-		case RGA_FORMAT_YCrCb_422_SP:
-			tile_block_size = 32;
-			break;
-		case RGA_FORMAT_YCbCr_444_SP:
-		case RGA_FORMAT_YCrCb_444_SP:
-			tile_block_size = 48;
-			break;
-		case RGA_FORMAT_YCbCr_420_SP_10B:
-		case RGA_FORMAT_YCrCb_420_SP_10B:
-			tile_block_size = 30;
-			break;
-		case RGA_FORMAT_YCbCr_422_SP_10B:
-		case RGA_FORMAT_YCrCb_422_SP_10B:
-			tile_block_size = 40;
-			break;
-		default:
-			tile_block_size = 16;
-			break;
-		}
-
-		d_stride = ALIGN((u32)((msg->dst.vir_w * dpw) * (tile_block_size / 4)), 4);
-
-		yrgb_offset = (u32)((msg->dst.y_offset / 4) * d_stride +
-			      (msg->dst.x_offset / 4) * dpw * tile_block_size);
-
-		tile_x_offset = (msg->dst.x_offset % 4) & 0x3;
-		tile_y_offset = (msg->dst.y_offset % 4) & 0x3;
-
-		y_lt_addr = (u32)msg->dst.yrgb_addr + yrgb_offset;
-		y_ld_addr = y_lt_addr +
-			    (msg->dst.act_h / 4 - ((msg->dst.act_h % 4 == 0) ? 1 : 0)) * d_stride;
-		y_rt_addr = y_lt_addr +
-			    (line_width_real / 4 - ((msg->dst.act_w % 4 == 0) ? 0 : 1)) * dpw *
-			    tile_block_size;
-		y_rd_addr = y_rt_addr +
-			    (msg->dst.act_h / 4 - ((msg->dst.act_h % 4 == 0) ? 1 : 0)) * d_stride;
-
-		u_lt_addr = 0;
-		u_ld_addr = 0;
-		u_rt_addr = 0;
-		u_rd_addr = 0;
-
-		v_lt_addr = 0;
-		v_ld_addr = 0;
-		v_rt_addr = 0;
-		v_rd_addr = 0;
-
-		break;
+	/*
+	 * YUV packet mode is a new format, and the write behavior during
+	 * rotation is different from the old format.
+	 */
+	if (rga_is_yuv422_packed_format(msg->dst.format)) {
+		y_ld_addr = yrgb_addr + (msg->dst.act_h - 1) * (d_stride);
+		y_rt_addr = yrgb_addr + (msg->dst.act_w * 2 - 1);
+		y_rd_addr = y_ld_addr + (msg->dst.act_w * 2 - 1);
+	} else if (rga_is_yuv420_packed_format(msg->dst.format)) {
+		y_ld_addr = (u32)msg->dst.yrgb_addr +
+			((msg->dst.y_offset + (msg->dst.act_h - 1)) * d_stride) +
+			msg->dst.x_offset;
+		y_rt_addr = yrgb_addr + (msg->dst.act_w * 2 - 1);
+		y_rd_addr = y_ld_addr + (msg->dst.act_w - 1);
+	} else {
+		/* 270 degree & Mirror V */
+		y_ld_addr = yrgb_addr + (msg->dst.act_h - 1) * (d_stride);
+		/* 90 degree & Mirror H */
+		y_rt_addr = yrgb_addr + (line_width_real - 1) * dpw;
+		/* 180 degree */
+		y_rd_addr = y_ld_addr + (line_width_real - 1) * dpw;
 	}
+
+	u_ld_addr = u_addr + ((msg->dst.act_h / y_div) - 1) * (d_uv_stride);
+	v_ld_addr = v_addr + ((msg->dst.act_h / y_div) - 1) * (d_uv_stride);
+
+	u_rt_addr = u_addr + (msg->dst.act_w / x_div * plane_width) - 1;
+	v_rt_addr = v_addr + (msg->dst.act_w / x_div * plane_width) - 1;
+
+	u_rd_addr = u_ld_addr + (msg->dst.act_w / x_div * plane_width) - 1;
+	v_rd_addr = v_ld_addr + (msg->dst.act_w / x_div * plane_width) - 1;
 
 	*bRGA_DST_VIR_INFO = (d_stride >> 2) | ((s_stride >> 2) << 16);
 
@@ -1630,12 +1390,10 @@ static void RGA2_set_reg_dst_info(u8 *base, struct rga2_req *msg)
 	    (msg->dst.act_w == msg->src.act_w) && (msg->dst.act_h == msg->src.act_h) &&
 	    (msg->dst.format == RGA_FORMAT_BGR_888 || msg->dst.format == RGA_FORMAT_RGB_888))
 		*bRGA_DST_ACT_INFO =
-			(msg->dst.act_w) | ((msg->dst.act_h - 1) << 16) |
-			tile_x_offset << 14 | tile_y_offset << 30;
+			(msg->dst.act_w) | ((msg->dst.act_h - 1) << 16);
 	else
 		*bRGA_DST_ACT_INFO =
-			(msg->dst.act_w - 1) | ((msg->dst.act_h - 1) << 16) |
-			tile_x_offset << 14 | tile_y_offset << 30;
+			(msg->dst.act_w - 1) | ((msg->dst.act_h - 1) << 16);
 
 	if (rot_90_flag == 0) {
 		if (y_mirr == 1) {
@@ -1685,45 +1443,18 @@ static void RGA2_set_reg_dst_info(u8 *base, struct rga2_req *msg)
 
 	*bRGA_DST_BASE0 = (u32) yrgb_addr;
 
-	switch (msg->dst.rd_mode) {
-	case RGA_RASTER_MODE:
-		if ((msg->dst.format == RGA_FORMAT_YCbCr_420_P) ||
-		    (msg->dst.format == RGA_FORMAT_YCrCb_420_P)) {
-			if (dst_cbcr_swp == 0) {
-				*bRGA_DST_BASE1 = (u32) v_addr;
-				*bRGA_DST_BASE2 = (u32) u_addr;
-			} else {
-				*bRGA_DST_BASE1 = (u32) u_addr;
-				*bRGA_DST_BASE2 = (u32) v_addr;
-			}
+	if ((msg->dst.format == RGA_FORMAT_YCbCr_420_P) ||
+	    (msg->dst.format == RGA_FORMAT_YCrCb_420_P)) {
+		if (dst_cbcr_swp == 0) {
+			*bRGA_DST_BASE1 = (u32) v_addr;
+			*bRGA_DST_BASE2 = (u32) u_addr;
 		} else {
 			*bRGA_DST_BASE1 = (u32) u_addr;
 			*bRGA_DST_BASE2 = (u32) v_addr;
 		}
-
-		break;
-	case RGA_TILE4x4_MODE:
-		*bRGA_TILE4x4_OUT_BASE = yrgb_addr;
-
-		break;
-	}
-
-	if (rot_90_flag == 1) {
-		if (y_mirr == 1) {
-			msg->iommu_prefetch.y_threshold = y_lt_addr >> 16 ?
-				RGA2_IOMMU_PREFETCH_ALIGN(y_lt_addr) :
-				RGA2_IOMMU_PREFETCH_THRESHOLD_MIN;
-			msg->iommu_prefetch.uv_threshold = u_lt_addr >> 16 ?
-				RGA2_IOMMU_PREFETCH_ALIGN(u_lt_addr) :
-				RGA2_IOMMU_PREFETCH_THRESHOLD_MIN;
-		} else {
-			msg->iommu_prefetch.y_threshold = (y_rd_addr >> 16) == 0xffff ?
-				RGA2_IOMMU_PREFETCH_THRESHOLD_MAX :
-				RGA2_IOMMU_PREFETCH_ALIGN_DOWN(y_rd_addr);
-			msg->iommu_prefetch.uv_threshold = (u_rd_addr >> 16) == 0xffff ?
-				RGA2_IOMMU_PREFETCH_THRESHOLD_MAX :
-				RGA2_IOMMU_PREFETCH_ALIGN_DOWN(u_rd_addr);
-		}
+	} else {
+		*bRGA_DST_BASE1 = (u32) u_addr;
+		*bRGA_DST_BASE2 = (u32) v_addr;
 	}
 }
 
@@ -1979,7 +1710,6 @@ static void RGA2_set_reg_alpha_info(u8 *base, struct rga2_req *msg)
 	*bRGA_ALPHA_CTRL0 = reg;
 	*bRGA_ALPHA_CTRL1 = color_ctrl.value | (alpha_ctrl.value << 16);
 
-
 	if ((msg->alpha_rop_flag >> 2) & 1) {
 		*bRGA_FADING_CTRL = (1 << 24) | (msg->fading_b_value << 16) |
 			(msg->fading_g_value << 8) | (msg->fading_r_value);
@@ -2092,7 +1822,6 @@ static void RGA2_set_reg_osd(u8 *base, struct rga2_req *msg)
 	u8 rgba2bpp_en = 0;
 	u8 block_num;
 	u16 fix_width;
-
 
 	bRGA_OSD_CTRL0 = (u32 *)(base + RGA2_OSD_CTRL0_OFFSET);
 	bRGA_OSD_CTRL1 = (u32 *)(base + RGA2_OSD_CTRL1_OFFSET);
@@ -2349,7 +2078,6 @@ static void RGA2_set_mmu_reg_info(struct rga_scheduler_t *scheduler, u8 *base, s
 	u32 *bRGA_MMU_SRC1_BASE;
 	u32 *bRGA_MMU_DST_BASE;
 	u32 *bRGA_MMU_ELS_BASE;
-	u32 *RGA_PREFETCH_ADDR_TH;
 
 	u32 reg;
 
@@ -2372,13 +2100,6 @@ static void RGA2_set_mmu_reg_info(struct rga_scheduler_t *scheduler, u8 *base, s
 		*bRGA_MMU_DST_BASE = (u32) (msg->mmu_info.dst_base_addr) >> 4;
 		*bRGA_MMU_ELS_BASE = (u32) (msg->mmu_info.els_base_addr) >> 4;
 
-		break;
-	case RGA_IOMMU:
-		RGA_PREFETCH_ADDR_TH = (u32 *)(base + RGA2_PREFETCH_ADDR_TH_OFFSET);
-
-		*RGA_PREFETCH_ADDR_TH =
-			(msg->iommu_prefetch.y_threshold >> RGA2_IOMMU_PREFETCH_SHIFT) |
-			((msg->iommu_prefetch.uv_threshold >> RGA2_IOMMU_PREFETCH_SHIFT) << 16);
 		break;
 	default:
 		break;
@@ -2418,17 +2139,6 @@ static int rga2_gen_reg_info(struct rga_scheduler_t *scheduler, u8 *base, struct
 		break;
 	case COLOR_FILL_MODE:
 		RGA2_set_reg_color_fill(base, msg);
-		/* tile4x4 need a fake input */
-		if (msg->dst.rd_mode == RGA_TILE4x4_MODE) {
-			msg->src.act_w = msg->dst.act_w;
-			msg->src.act_h = msg->dst.act_h;
-			msg->src.vir_w = msg->dst.vir_w;
-			msg->src.vir_h = msg->dst.vir_h;
-			msg->src.format = RGA_FORMAT_RGBA_8888;
-			msg->src.rd_mode = RGA_RASTER_MODE;
-
-			RGA2_set_reg_src_info(base, msg);
-		}
 		RGA2_set_reg_dst_info(base, msg);
 		RGA2_set_reg_alpha_info(base, msg);
 		break;
@@ -2548,13 +2258,6 @@ static void rga_cmd_to_rga2_cmd(struct rga_scheduler_t *scheduler,
 			req->rotate_mode = 1 << 6;
 	}
 
-	if (req->src.rd_mode == RGA_TILE4x4_MODE ||
-	    req->dst.rd_mode == RGA_TILE4x4_MODE ||
-	    req->src.rd_mode == RGA_RKFBC_MODE ||
-	    req->src.rd_mode == RGA_AFBC32x8_MODE)
-		/* force select to tile mode */
-		req->rotate_mode |= 1 << 6;
-
 	req->interp = req_rga->interp;
 	req->LUT_addr = req_rga->LUT_addr;
 	req->rop_mask_addr = req_rga->rop_mask_addr;
@@ -2610,11 +2313,6 @@ static void rga_cmd_to_rga2_cmd(struct rga_scheduler_t *scheduler,
 	memcpy(&req->mosaic_info, &req_rga->mosaic_info, sizeof(req_rga->mosaic_info));
 
 	memcpy(&req->gauss_config, &req_rga->gauss_config, sizeof(req_rga->gauss_config));
-
-	if ((scheduler->data->feature & RGA_YIN_YOUT) &&
-	    rga_is_only_y_format(req->src.format) &&
-	    rga_is_only_y_format(req->dst.format))
-		req->yin_yout_en = true;
 
 	req->uvhds_mode = req_rga->uvhds_mode;
 	req->uvvds_mode = req_rga->uvvds_mode;
@@ -2724,13 +2422,6 @@ static void rga2_soft_reset(struct rga_scheduler_t *scheduler)
 {
 	u32 i;
 	u32 reg;
-	u32 iommu_dte_addr = 0, iommu_int_mask = 0, iommu_auto_gate = 0;
-
-	if (scheduler->data->mmu == RGA_IOMMU) {
-		iommu_dte_addr = rga_read(RGA_IOMMU_DTE_ADDR, scheduler);
-		iommu_int_mask = rga_read(RGA_IOMMU_INT_MASK, scheduler);
-		iommu_auto_gate = rga_read(RGA_IOMMU_AUTO_GATING, scheduler);
-	}
 
 	rga_write(m_RGA2_SYS_CTRL_ACLK_SRESET_P | m_RGA2_SYS_CTRL_CCLK_SRESET_P |
 		  m_RGA2_SYS_CTRL_RST_PROTECT_P,
@@ -2744,17 +2435,6 @@ static void rga2_soft_reset(struct rga_scheduler_t *scheduler)
 			break;
 
 		udelay(1);
-	}
-
-	if (scheduler->data->mmu == RGA_IOMMU) {
-		rga_write(iommu_dte_addr, RGA_IOMMU_DTE_ADDR, scheduler);
-		rga_write(RGA_IOMMU_CMD_ZAP_CACHE, RGA_IOMMU_COMMAND, scheduler);
-
-		rga_write(iommu_int_mask, RGA_IOMMU_INT_MASK, scheduler);
-		rga_write(iommu_auto_gate, RGA_IOMMU_AUTO_GATING, scheduler);
-
-		/* enable iommu */
-		rga_write(RGA_IOMMU_CMD_ENABLE_PAGING, RGA_IOMMU_COMMAND, scheduler);
 	}
 
 	if (i == RGA_RESET_TIMEOUT)
@@ -2950,15 +2630,6 @@ static int rga2_init_reg(struct rga_job *job)
 	/* RGA2 mmu set */
 	if ((req.mmu_info.src0_mmu_flag & 1) || (req.mmu_info.src1_mmu_flag & 1) ||
 	    (req.mmu_info.dst_mmu_flag & 1) || (req.mmu_info.els_mmu_flag & 1)) {
-		if (scheduler->data->mmu != RGA_MMU) {
-			rga_job_err(job, "core[%d] has no MMU, please use physically contiguous memory.\n",
-				scheduler->core);
-			rga_job_err(job, "mmu_flag[src, src1, dst, els] = [0x%x, 0x%x, 0x%x, 0x%x]\n",
-				req.mmu_info.src0_mmu_flag, req.mmu_info.src1_mmu_flag,
-				req.mmu_info.dst_mmu_flag, req.mmu_info.els_mmu_flag);
-			return -EINVAL;
-		}
-
 		ret = rga_set_mmu_base(job, &req);
 		if (ret < 0) {
 			rga_job_err(job, "%s, [%d] set mmu info error\n", __func__,
@@ -2966,10 +2637,6 @@ static int rga2_init_reg(struct rga_job *job)
 			return -EFAULT;
 		}
 	}
-
-	/* In slave mode, the current frame completion interrupt must be enabled. */
-	if (scheduler->data->mmu == RGA_IOMMU)
-		req.CMD_fin_int_enable = 1;
 
 	ret = rga2_gen_reg_info(scheduler, (uint8_t *)job->cmd_buf->vaddr, &req);
 	if (ret < 0) {
@@ -3026,27 +2693,6 @@ static void rga2_dump_read_back_csc_reg(struct rga_job *job, struct rga_schedule
 			csc_reg[2 + i * 4], csc_reg[3 + i * 4]);
 }
 
-static void rga2_dump_read_back_other_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
-{
-	int i;
-	unsigned long flags;
-	uint32_t other_reg[RGA2_OTHER_REG_SIZE] = {0};
-
-	spin_lock_irqsave(&scheduler->irq_lock, flags);
-
-	for (i = 0; i < ARRAY_SIZE(other_reg); i++)
-		other_reg[i] = rga_read(RGA2_OTHER_REG_BASE + i * 4, scheduler);
-
-	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
-
-	rga_job_log(job, "OTHER_READ_BACK_REG\n");
-	for (i = 0; i < ARRAY_SIZE(other_reg) / 4; i++)
-		rga_job_log(job, "0x%04x : %.8x %.8x %.8x %.8x\n",
-			RGA2_OTHER_REG_BASE + i * 0x10,
-			other_reg[0 + i * 4], other_reg[1 + i * 4],
-			other_reg[2 + i * 4], other_reg[3 + i * 4]);
-}
-
 static void rga2_dump_read_back_cmd_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
 	int i;
@@ -3068,35 +2714,11 @@ static void rga2_dump_read_back_cmd_reg(struct rga_job *job, struct rga_schedule
 			cmd_reg[2 + i * 4], cmd_reg[3 + i * 4]);
 }
 
-static void rga2_dump_read_back_iommu_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
-{
-	int i;
-	unsigned long flags;
-	uint32_t cmd_reg[RGA2_IOMMU_REG_SIZE] = {0};
-
-	spin_lock_irqsave(&scheduler->irq_lock, flags);
-
-	for (i = 0; i < ARRAY_SIZE(cmd_reg); i++)
-		cmd_reg[i] = rga_read(RGA2_IOMMU_REG_BASE + i * 4, scheduler);
-
-	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
-
-	rga_job_log(job, "IOMMU_READ_BACK_REG\n");
-	for (i = 0; i < ARRAY_SIZE(cmd_reg) / 4; i++)
-		rga_job_log(job, "0x%04x : %.8x %.8x %.8x %.8x\n",
-			RGA2_IOMMU_REG_BASE + i * 0x10,
-			cmd_reg[0 + i * 4], cmd_reg[1 + i * 4],
-			cmd_reg[2 + i * 4], cmd_reg[3 + i * 4]);
-}
-
 static void rga2_dump_read_back_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
 	rga2_dump_read_back_sys_reg(job, scheduler);
 	rga2_dump_read_back_csc_reg(job, scheduler);
-	if (scheduler->data->version > 0)
-		rga2_dump_read_back_other_reg(job, scheduler);
 	rga2_dump_read_back_cmd_reg(job, scheduler);
-	rga2_dump_read_back_iommu_reg(job, scheduler);
 }
 
 static void rga2_set_pre_intr_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
@@ -3158,7 +2780,6 @@ static void rga2_set_reg_full_csc(struct rga_job *job, struct rga_scheduler_t *s
 static int rga2_set_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
 	int i;
-	bool master_mode_en;
 	uint32_t sys_ctrl;
 	uint32_t *cmd;
 	unsigned long flags;
@@ -3166,20 +2787,9 @@ static int rga2_set_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 
 	cmd = job->cmd_buf->vaddr;
 
-	/*
-	 * Currently there is no iova allocated for storing cmd for the IOMMU device,
-	 * so the iommu device needs to use the slave mode.
-	 */
-	if (scheduler->data->mmu != RGA_IOMMU)
-		master_mode_en = true;
-	else
-		master_mode_en = false;
-
 	if (DEBUGGER_EN(REG)) {
 		rga2_dump_read_back_sys_reg(job, scheduler);
 		rga2_dump_read_back_csc_reg(job, scheduler);
-		if (scheduler->data->version > 0)
-			rga2_dump_read_back_other_reg(job, scheduler);
 
 		rga_job_log(job, "CMD_REG\n");
 		for (i = 0; i < ALIGN_DOWN(scheduler->data->cmd_reg_size, 4) / 4; i++)
@@ -3187,17 +2797,12 @@ static int rga2_set_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 				RGA2_CMD_REG_BASE + i * 0x10,
 				cmd[0 + i * 4], cmd[1 + i * 4],
 				cmd[2 + i * 4], cmd[3 + i * 4]);
-		rga2_dump_read_back_iommu_reg(scheduler->running_job, scheduler);
 	}
 
 	spin_lock_irqsave(&scheduler->irq_lock, flags);
 
 	/* sys_reg init */
 	sys_ctrl = m_RGA2_SYS_CTRL_AUTO_CKG;
-
-	/* RV1106 need disables these optimizations */
-	if (scheduler->data == &rga2e_1106_data)
-		sys_ctrl |= m_RGA2_SYS_CTRL_DST_WR_OPT_DIS | m_RGA2_SRC0_YUV420SP_RD_OPT_DIS;
 
 	if (rga_hw_has_issue(scheduler, RGA_HW_ISSUE_DIS_AUTO_RST)) {
 		/* disable all_finish & cur_finish intr_en */
@@ -3220,25 +2825,13 @@ static int rga2_set_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 		  m_RGA2_INT_ERROR_ENABLE_MASK | m_RGA2_INT_ALL_CMD_DONE_INT_EN,
 		  RGA2_INT, scheduler);
 
-	if (master_mode_en) {
-		/* master mode */
-		sys_ctrl |= s_RGA2_SYS_CTRL_CMD_MODE(1);
+	sys_ctrl |= s_RGA2_SYS_CTRL_CMD_MODE(1);
 
-		/* set cmd_addr */
-		rga_write(job->cmd_buf->dma_addr, RGA2_CMD_BASE, scheduler);
-		rga_write(sys_ctrl, RGA2_SYS_CTRL, scheduler);
-		rga_write(rga_read(RGA2_CMD_CTRL, scheduler) | m_RGA2_CMD_CTRL_CMD_LINE_ST_P,
-			  RGA2_CMD_CTRL, scheduler);
-	} else {
-		/* slave mode */
-		sys_ctrl |= s_RGA2_SYS_CTRL_CMD_MODE(0) | m_RGA2_SYS_CTRL_CMD_OP_ST_P;
-
-		/* set cmd_reg */
-		for (i = 0; i < scheduler->data->cmd_reg_size; i++)
-			rga_write(cmd[i], 0x100 + i * 4, scheduler);
-
-		rga_write(sys_ctrl, RGA2_SYS_CTRL, scheduler);
-	}
+	/* set cmd_addr */
+	rga_write(job->cmd_buf->dma_addr, RGA2_CMD_BASE, scheduler);
+	rga_write(sys_ctrl, RGA2_SYS_CTRL, scheduler);
+	rga_write(rga_read(RGA2_CMD_CTRL, scheduler) | m_RGA2_CMD_CTRL_CMD_LINE_ST_P,
+		  RGA2_CMD_CTRL, scheduler);
 
 	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
@@ -3291,17 +2884,10 @@ static int rga2_get_version(struct rga_scheduler_t *scheduler)
 static int rga2_read_back_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
 	if (job->rga_command_base.osd_info.enable) {
-		if (scheduler->data->version == 0) {
-			job->rga_command_base.osd_info.cur_flags0 =
-				rga_read(RGA2_OSD_CUR_FLAGS0, scheduler);
-			job->rga_command_base.osd_info.cur_flags1 =
-				rga_read(RGA2_OSD_CUR_FLAGS1, scheduler);
-		} else {
-			job->rga_command_base.osd_info.cur_flags0 =
-				rga_read(RGA2_FIXED_OSD_CUR_FLAGS0, scheduler);
-			job->rga_command_base.osd_info.cur_flags1 =
-				rga_read(RGA2_FIXED_OSD_CUR_FLAGS1, scheduler);
-		}
+		job->rga_command_base.osd_info.cur_flags0 =
+			rga_read(RGA2_OSD_CUR_FLAGS0, scheduler);
+		job->rga_command_base.osd_info.cur_flags1 =
+			rga_read(RGA2_OSD_CUR_FLAGS1, scheduler);
 	}
 
 	return 0;

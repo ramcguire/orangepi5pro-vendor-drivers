@@ -86,7 +86,6 @@ static bool rga_check_csc(const struct rga_hw_data *data, struct rga_req *rga_ba
 		break;
 	}
 
-
 	if ((rga_base->full_csc.flag & 0x1) && !(data->feature & RGA_FULL_CSC)) {
 		/*
 		 * RGA2E requires FULL_CSC to execute R2Y BT.709-limit_range,
@@ -132,18 +131,6 @@ static bool rga_check_format(const struct rga_hw_data *data,
 	case RGA_TILE_MODE:
 		formats = data->win[win_num].formats[RGA_TILE8x8_INDEX];
 		format_count = data->win[win_num].formats_count[RGA_TILE8x8_INDEX];
-		break;
-	case RGA_TILE4x4_MODE:
-		formats = data->win[win_num].formats[RGA_TILE4x4_INDEX];
-		format_count = data->win[win_num].formats_count[RGA_TILE4x4_INDEX];
-		break;
-	case RGA_RKFBC_MODE:
-		formats = data->win[win_num].formats[RGA_RKFBC64x4_INDEX];
-		format_count = data->win[win_num].formats_count[RGA_RKFBC64x4_INDEX];
-		break;
-	case RGA_AFBC32x8_MODE:
-		formats = data->win[win_num].formats[RGA_AFBC32x8_INDEX];
-		format_count = data->win[win_num].formats_count[RGA_AFBC32x8_INDEX];
 		break;
 	default:
 		return false;

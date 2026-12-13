@@ -11,63 +11,6 @@
 #include "rga_job.h"
 #include "rga_debugger.h"
 
-int rga_virtual_memory_check(void *vaddr, u32 w, u32 h, u32 format, int fd)
-{
-	int bits = 32;
-	int temp_data = 0;
-	void *one_line = NULL;
-
-	bits = rga_get_format_bits(format);
-	if (bits < 0)
-		return -1;
-
-	one_line = kzalloc(w * 4, GFP_KERNEL);
-	if (!one_line) {
-		rga_err("kzalloc fail %s[%d]\n", __func__, __LINE__);
-		return 0;
-	}
-
-	temp_data = w * (h - 1) * bits >> 3;
-	if (fd > 0) {
-		rga_log("vaddr is%p, bits is %d, fd check\n", vaddr, bits);
-		memcpy(one_line, (char *)vaddr + temp_data, w * bits >> 3);
-		rga_log("fd check ok\n");
-	} else {
-		rga_log("vir addr memory check.\n");
-		memcpy((void *)((char *)vaddr + temp_data), one_line,
-			 w * bits >> 3);
-		rga_log("vir addr check ok.\n");
-	}
-
-	kfree(one_line);
-	return 0;
-}
-
-int rga_dma_memory_check(struct rga_dma_buffer *rga_dma_buffer, struct rga_img_info_t *img)
-{
-	int ret = 0;
-	void *vaddr;
-	struct iosys_map map;
-	struct dma_buf *dma_buf;
-
-	dma_buf = rga_dma_buffer->dma_buf;
-
-	if (!IS_ERR_OR_NULL(dma_buf)) {
-		ret = dma_buf_vmap_unlocked(dma_buf, &map);
-		vaddr = ret ? NULL : map.vaddr;
-		if (vaddr) {
-			ret = rga_virtual_memory_check(vaddr, img->vir_w,
-				img->vir_h, img->format, img->yrgb_addr);
-		} else {
-			rga_err("can't vmap the dma buffer!\n");
-			return -EINVAL;
-		}
-		dma_buf_vunmap_unlocked(dma_buf, &map);
-	}
-
-	return ret;
-}
-
 int rga_dma_map_sgt(struct sg_table *sgt, struct rga_dma_buffer *buffer,
 		    enum dma_data_direction dir, struct device *map_dev)
 {

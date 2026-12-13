@@ -6,16 +6,12 @@
 
 #define RGA2_SYS_REG_BASE			0x000
 #define RGA2_CSC_REG_BASE			0x060
-#define RGA2_OTHER_REG_BASE			0x090
 #define RGA2_CMD_REG_BASE			0x100
-#define RGA2_IOMMU_REG_BASE			0xf00
 
 /* reg size, must be 4-aligned */
 #define RGA2_SYS_REG_SIZE			24
 #define RGA2_CSC_REG_SIZE			12
-#define RGA2_OTHER_REG_SIZE			4
 #define RGA2_CMD_REG_SIZE			32
-#define RGA2_IOMMU_REG_SIZE			12
 
 /* sys reg */
 #define RGA2_SYS_CTRL				0x000
@@ -53,8 +49,6 @@
 /* osd read-back reg */
 #define RGA2_OSD_CUR_FLAGS0			0x090
 #define RGA2_OSD_CUR_FLAGS1			0x09c
-#define RGA2_FIXED_OSD_CUR_FLAGS0		0x440
-#define RGA2_FIXED_OSD_CUR_FLAGS1		0x444
 
 /* mode ctrl */
 #define RGA2_MODE_CTRL_OFFSET			0x000
@@ -110,7 +104,6 @@
 #define RGA2_MMU_CTRL1_OFFSET			0x06c
 #define RGA2_UV_VIR_INFO			0x06c // repeat
 #define RGA2_MMU_SRC_BASE_OFFSET		0x070
-#define RGA2_PREFETCH_ADDR_TH_OFFSET		0x070 // repeat
 #define RGA2_MMU_SRC1_BASE_OFFSET		0x074
 #define RGA2_MMU_DST_BASE_OFFSET		0x078
 #define RGA2_MMU_ELS_BASE_OFFSET		0x07c
@@ -301,7 +294,6 @@
 #define m_RGA2_SRC_INFO_SW_SW_HSP_MODE_SEL		(0x1 << 30)
 #define m_RGA2_SRC_INFO_SW_SW_HSD_MODE_SEL		(0x1 << 31)
 
-
 #define s_RGA2_SRC_INFO_SW_SRC_FMT(x)			((x & 0xf) << 0)
 #define s_RGA2_SRC_INFO_SW_FBCIN_MODE(x)		((x & 0x3) << 0) // repeat
 #define s_RGA2_SRC_INFO_SW_FBCIN_FMT(x)			((x & 0x3) << 2) // repeat
@@ -332,7 +324,6 @@
 
 #define s_RGA2_SRC_VIR_INFO_SW_SRC_VIR_STRIDE(x)	((x & 0x7fff) << 0)
 #define s_RGA2_SRC_VIR_INFO_SW_MASK_VIR_STRIDE(x)	((x & 0x3ff) << 16)
-
 
 /* RGA_SRC_ACT_INFO */
 #define m_RGA2_SRC_ACT_INFO_SW_TILE4X4_IN_YOFF		(0x3 << 30)
@@ -452,8 +443,6 @@
 #define s_RGA2_ALPHA_CTRL0_SW_DST_GLOBAL_ALPHA(x)	((x & 0xff) << 12)
 #define s_RGA2_ALPHA_CTRLO_SW_MASK_ENDIAN(x)		((x & 0x1) << 20)
 
-
-
 /* RGA_ALPHA_CTRL1 */
 #define m_RGA2_ALPHA_CTRL1_SW_DST_COLOR_M0		(0x1 << 0)
 #define m_RGA2_ALPHA_CTRL1_SW_SRC_COLOR_M0		(0x1 << 1)
@@ -493,8 +482,6 @@
 #define s_RGA2_ALPHA_CTRL1_SW_DST_ALPHA_M1(x)		((x & 0x1) << 28)
 #define s_RGA2_ALPHA_CTRL1_SW_SRC_ALPHA_M1(x)		((x & 0x1) << 29)
 
-
-
 /* RGA_MMU_CTRL1 */
 #define m_RGA2_MMU_CTRL1_SW_SRC_MMU_EN			(0x1 << 0)
 #define m_RGA2_MMU_CTRL1_SW_SRC_MMU_FLUSH		(0x1 << 1)
@@ -528,15 +515,6 @@
 
 #define RGA2_VSP_BICUBIC_LIMIT				1996
 #define RGA2_BILINEAR_PREC				12
-
-#define RGA2_IOMMU_PREFETCH_SIZE			0x20000	//128k
-#define RGA2_IOMMU_PREFETCH_SHIFT			16
-#define RGA2_IOMMU_PREFETCH_MASK			(RGA2_IOMMU_PREFETCH_SIZE - 1)
-#define RGA2_IOMMU_PREFETCH_ALIGN(x) \
-	(((x) + RGA2_IOMMU_PREFETCH_MASK) & ~RGA2_IOMMU_PREFETCH_MASK)
-#define RGA2_IOMMU_PREFETCH_ALIGN_DOWN(x)		((x) & ~RGA2_IOMMU_PREFETCH_MASK)
-#define RGA2_IOMMU_PREFETCH_THRESHOLD_MIN		RGA2_IOMMU_PREFETCH_SIZE
-#define RGA2_IOMMU_PREFETCH_THRESHOLD_MAX		(0x100000000ULL - RGA2_IOMMU_PREFETCH_SIZE)
 
 union rga2_color_ctrl {
 	uint32_t value;

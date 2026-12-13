@@ -680,11 +680,6 @@ static int rga_mm_map_virt_addr(struct rga_external_buffer *external_buffer,
 		phys_addr += real_offset;
 
 		mm_flag |= RGA_MEM_PHYSICAL_CONTIGUOUS;
-	} else if (scheduler->data->mmu == RGA_NONE_MMU) {
-		rga_err("Current %s[%d] cannot support physically discontinuous virtual address!\n",
-			rga_get_mmu_type_str(scheduler->data->mmu), scheduler->data->mmu);
-		ret = -EOPNOTSUPP;
-		goto free_sgt;
 	}
 
 	/*
@@ -1216,25 +1211,6 @@ void rga_mm_dump_buffer(struct rga_internal_buffer *dump_buffer)
 	default:
 		rga_buf_err(dump_buffer, "Illegal buffer! type= %d\n", dump_buffer->type);
 		break;
-	}
-}
-
-void rga_mm_dump_info(struct rga_mm *mm_session)
-{
-	int id;
-	struct rga_internal_buffer *dump_buffer;
-
-	WARN_ON(!mutex_is_locked(&mm_session->lock));
-
-	rga_log("rga mm info:\n");
-
-	rga_log("buffer count = %d\n", mm_session->buffer_count);
-	rga_log("===============================================================\n");
-
-	idr_for_each_entry(&mm_session->memory_idr, dump_buffer, id) {
-		rga_mm_dump_buffer(dump_buffer);
-
-		rga_log("---------------------------------------------------------------\n");
 	}
 }
 

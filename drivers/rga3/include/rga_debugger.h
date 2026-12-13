@@ -14,7 +14,6 @@
 
 #define DEBUGGER_EN(name) (unlikely(false))
 
-void rga_request_task_debug_info(struct seq_file *m, struct rga_req *req);
 static inline void rga_dump_job_image(struct rga_job *dump_job)
 {
 }
