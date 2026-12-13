@@ -23,9 +23,6 @@
 #include <linux/regulator/consumer.h>
 
 #include <soc/rockchip/pm_domains.h>
-#ifdef CONFIG_ROCKCHIP_MPP_RKVDEC2_DEVFREQ
-#include <soc/rockchip/rockchip_opp_select.h>
-#endif
 
 #include "mpp_debug.h"
 #include "mpp_common.h"
@@ -171,9 +168,7 @@ struct rkvdec2_dev {
 	struct mpp_clk_info *cycle_clk;
 
 	u32 default_max_load;
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 	struct proc_dir_entry *procfs;
-#endif
 	struct reset_control *rst_a;
 	struct reset_control *rst_h;
 	struct reset_control *rst_niu_a;
@@ -181,16 +176,6 @@ struct rkvdec2_dev {
 	struct reset_control *rst_core;
 	struct reset_control *rst_cabac;
 	struct reset_control *rst_hevc_cabac;
-
-#ifdef CONFIG_ROCKCHIP_MPP_RKVDEC2_DEVFREQ
-	struct regulator *vdd;
-	struct devfreq *devfreq;
-	unsigned long volt;
-	unsigned long core_rate_hz;
-	unsigned long core_last_rate_hz;
-	struct monitor_dev_info *mdev_info;
-	struct rockchip_opp_info opp_info;
-#endif
 
 	/* internal rcb-memory */
 	u32 sram_size;

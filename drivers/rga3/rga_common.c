@@ -945,11 +945,7 @@ unsigned long rga_get_free_pages(gfp_t gfp_mask, unsigned int *order, unsigned l
 	int cur_order, max_order;
 	unsigned long pages;
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
-	max_order = MAX_ORDER;
-#else
 	max_order = MAX_PAGE_ORDER;
-#endif
 
 	cur_order = get_order(size);
 	if (cur_order > max_order) {

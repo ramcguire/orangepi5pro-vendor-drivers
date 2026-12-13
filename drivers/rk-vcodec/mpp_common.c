@@ -47,7 +47,6 @@ struct mpp_msg_v1 {
 	__u64 data_ptr;
 };
 
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 const char *mpp_device_name[MPP_DEVICE_BUTT] = {
 	[MPP_DEVICE_VDPU1]		= "VDPU1",
 	[MPP_DEVICE_VDPU2]		= "VDPU2",
@@ -81,8 +80,6 @@ const char *enc_info_item_name[ENC_INFO_BUTT] = {
 	[ENC_INFO_FPS_CALC]	= "fps_calc",
 	[ENC_INFO_PROFILE]	= "profile",
 };
-
-#endif
 
 static void mpp_attach_workqueue(struct mpp_dev *mpp,
 				 struct mpp_taskqueue *queue);
@@ -2722,7 +2719,6 @@ const struct dev_pm_ops mpp_common_pm_ops = {
 	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
 };
 
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 static int fops_show_u32(struct seq_file *file, void *v)
 {
 	u32 *val = file->private;
@@ -2755,4 +2751,3 @@ void mpp_procfs_create_common(struct proc_dir_entry *parent, struct mpp_dev *mpp
 	mpp_procfs_create_u32("disable_work", 0444, parent, &mpp->disable);
 	mpp_procfs_create_u32("timing_check", 0444, parent, &mpp->timing_check);
 }
-#endif

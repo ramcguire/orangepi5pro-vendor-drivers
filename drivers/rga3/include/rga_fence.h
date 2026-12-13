@@ -21,7 +21,6 @@ struct rga_fence_waiter {
 	void *private;
 };
 
-#ifdef CONFIG_ROCKCHIP_RGA_ASYNC
 int rga_fence_context_init(struct rga_fence_context **ctx);
 void rga_fence_context_remove(struct rga_fence_context **ctx);
 
@@ -30,7 +29,6 @@ int rga_dma_fence_get_fd(struct dma_fence *fence);
 struct dma_fence *rga_get_dma_fence_from_fd(int fence_fd);
 int rga_dma_fence_wait(struct dma_fence *fence);
 int rga_dma_fence_add_callback(struct dma_fence *fence, dma_fence_func_t func, void *private);
-
 
 static inline void rga_dma_fence_put(struct dma_fence *fence)
 {
@@ -54,48 +52,5 @@ static inline int rga_dma_fence_get_status(struct dma_fence *fence)
 	else
 		return 1;
 }
-
-#else
-static inline struct dma_fence *rga_dma_fence_alloc(void)
-{
-	return ERR_PTR(-EINVAL);
-}
-
-static inline int rga_dma_fence_get_fd(struct dma_fence *fence)
-{
-	return -1;
-}
-
-static inline struct dma_fence *rga_get_dma_fence_from_fd(int fence_fd)
-{
-	return NULL;
-}
-
-static inline int rga_dma_fence_wait(struct dma_fence *fence)
-{
-	return 0;
-}
-
-static inline int rga_dma_fence_add_callback(struct dma_fence *fence,
-					     dma_fence_func_t func,
-					     void *private)
-{
-	return -EINVAL;
-}
-
-static inline void rga_dma_fence_put(struct dma_fence *fence)
-{
-}
-
-static inline void rga_dma_fence_signal(struct dma_fence *fence, int error)
-{
-}
-
-static inline int rga_dma_fence_get_status(struct dma_fence *fence)
-{
-	return -EINVAL;
-}
-
-#endif /* #ifdef CONFIG_SYNC_FILE */
 
 #endif /* __LINUX_RGA_FENCE_H_ */

@@ -200,9 +200,7 @@ struct rkvdec2_ccu {
 
 	atomic_t power_enabled;
 	struct mpp_clk_info aclk_info;
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 	struct proc_dir_entry *procfs;
-#endif
 	struct reset_control *rst_a;
 	enum RKVDEC2_CCU_MODE ccu_mode;
 	u32 ccu_core_work_mode;

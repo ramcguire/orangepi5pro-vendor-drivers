@@ -528,9 +528,7 @@ struct mpp_service {
 	dev_t dev_id;
 	struct cdev mpp_cdev;
 	struct device *child_dev;
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 	struct proc_dir_entry *procfs;
-#endif
 	unsigned long hw_support;
 	atomic_t shutdown_request;
 	/* follows for device probe */
@@ -839,44 +837,18 @@ mpp_get_task_used_device(const struct mpp_task *task,
 	return task->mpp ? task->mpp : session->mpp;
 }
 
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 struct proc_dir_entry *
 mpp_procfs_create_u32(const char *name, umode_t mode,
 		      struct proc_dir_entry *parent, void *data);
 void mpp_procfs_create_common(struct proc_dir_entry *parent, struct mpp_dev *mpp);
-#else
-static inline struct proc_dir_entry *
-mpp_procfs_create_u32(const char *name, umode_t mode,
-		      struct proc_dir_entry *parent, void *data)
-{
-	return 0;
-}
-static inline void mpp_procfs_create_common(struct proc_dir_entry *parent, struct mpp_dev *mpp)
-{
-}
-#endif
 
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 extern const char *mpp_device_name[MPP_DEVICE_BUTT];
 extern const char *enc_info_item_name[ENC_INFO_BUTT];
-#endif
 
 extern const struct file_operations rockchip_mpp_fops;
 
-extern struct platform_driver rockchip_rkvdec_driver;
-extern struct platform_driver rockchip_rkvenc_driver;
-extern struct platform_driver rockchip_vdpu1_driver;
-extern struct platform_driver rockchip_vepu1_driver;
-extern struct platform_driver rockchip_vdpu2_driver;
-extern struct platform_driver rockchip_vepu2_driver;
-extern struct platform_driver rockchip_vepu22_driver;
-extern struct platform_driver rockchip_iep2_driver;
-extern struct platform_driver rockchip_jpgdec_driver;
 extern struct platform_driver rockchip_rkvdec2_driver;
 extern struct platform_driver rockchip_rkvenc2_driver;
-extern struct platform_driver rockchip_av1dec_driver;
-extern struct platform_driver rockchip_jpgenc_driver;
-extern struct platform_driver rockchip_vdpp_driver;
 
 extern const struct dev_pm_ops mpp_common_pm_ops;
 

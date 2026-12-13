@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: GPL-2.0
-# The driver's config values are -D flags, set only here. DEBUGGER (its debugfs can
-# reset a core mid-job), PROC_FS and GENPOOL are off.
-ccflags-y += -DCONFIG_ROCKCHIP_MULTI_RGA_MODULE=1
-# On: librga submits with RGA_BLIT_ASYNC and out-fences.
-ccflags-y += -DCONFIG_ROCKCHIP_RGA_ASYNC=1
 ccflags-y += -I$(src)/include
 
 obj-m := rga3.o

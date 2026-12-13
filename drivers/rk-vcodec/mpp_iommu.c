@@ -17,10 +17,6 @@
 #include <linux/pm_runtime.h>
 #include <linux/platform_device.h>
 
-#ifdef CONFIG_ARM_DMA_USE_IOMMU
-#include <asm/dma-iommu.h>
-#endif
-
 #include "mpp_debug.h"
 #include "mpp_iommu.h"
 #include "mpp_common.h"
@@ -468,7 +464,6 @@ int mpp_iommu_attach(struct mpp_iommu_info *info)
 	return iommu_attach_group(info->domain, info->group);
 }
 
-
 struct mpp_iommu_info *
 mpp_iommu_probe(struct device *dev)
 {
@@ -478,9 +473,6 @@ mpp_iommu_probe(struct device *dev)
 	struct mpp_iommu_info *info = NULL;
 	struct iommu_domain *domain = NULL;
 	struct iommu_group *group = NULL;
-#ifdef CONFIG_ARM_DMA_USE_IOMMU
-	struct dma_iommu_mapping *mapping;
-#endif
 	np = of_parse_phandle(dev->of_node, "iommus", 0);
 	if (!np || !of_device_is_available(np)) {
 		mpp_err("failed to get device node\n");
@@ -505,13 +497,6 @@ mpp_iommu_probe(struct device *dev)
 	 * domain store in mapping created by arm32-arch.
 	 * we re-attach domain here
 	 */
-#ifdef CONFIG_ARM_DMA_USE_IOMMU
-	if (!iommu_group_default_domain(group)) {
-		mapping = to_dma_iommu_mapping(dev);
-		WARN_ON(!mapping);
-		domain = mapping->domain;
-	}
-#endif
 	if (!domain) {
 		domain = iommu_get_domain_for_dev(dev);
 		if (!domain) {

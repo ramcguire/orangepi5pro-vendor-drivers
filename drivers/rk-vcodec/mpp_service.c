@@ -27,25 +27,8 @@
 #define MPP_CLASS_NAME		"mpp_class"
 #define MPP_SERVICE_NAME	"mpp_service"
 
-#define HAS_RKVDEC	IS_ENABLED(CONFIG_ROCKCHIP_MPP_RKVDEC)
-#define HAS_RKVENC	IS_ENABLED(CONFIG_ROCKCHIP_MPP_RKVENC)
-#define HAS_VDPU1	IS_ENABLED(CONFIG_ROCKCHIP_MPP_VDPU1)
-#define HAS_VEPU1	IS_ENABLED(CONFIG_ROCKCHIP_MPP_VEPU1)
-#define HAS_VDPU2	IS_ENABLED(CONFIG_ROCKCHIP_MPP_VDPU2)
-#define HAS_VEPU2	IS_ENABLED(CONFIG_ROCKCHIP_MPP_VEPU2)
-#define HAS_VEPU22	IS_ENABLED(CONFIG_ROCKCHIP_MPP_VEPU22)
-#define HAS_IEP2	IS_ENABLED(CONFIG_ROCKCHIP_MPP_IEP2)
-#define HAS_JPGDEC	IS_ENABLED(CONFIG_ROCKCHIP_MPP_JPGDEC)
-#define HAS_JPGENC	IS_ENABLED(CONFIG_ROCKCHIP_MPP_JPGENC)
-#define HAS_RKVDEC2	IS_ENABLED(CONFIG_ROCKCHIP_MPP_RKVDEC2)
-#define HAS_RKVENC2	IS_ENABLED(CONFIG_ROCKCHIP_MPP_RKVENC2)
-#define HAS_AV1DEC	IS_ENABLED(CONFIG_ROCKCHIP_MPP_AV1DEC)
-#define HAS_VDPP	IS_ENABLED(CONFIG_ROCKCHIP_MPP_VDPP)
-
-#define MPP_REGISTER_DRIVER(srv, flag, X, x) {\
-	if (flag)\
-		mpp_add_driver(srv, MPP_DRIVER_##X, &rockchip_##x##_driver, "grf_"#x);\
-	}
+#define MPP_REGISTER_DRIVER(srv, X, x) \
+	mpp_add_driver(srv, MPP_DRIVER_##X, &rockchip_##x##_driver, "grf_"#x)
 
 unsigned int mpp_dev_debug;
 module_param(mpp_dev_debug, uint, 0644);
@@ -162,7 +145,6 @@ static int mpp_remove_service(struct mpp_service *srv)
 	return 0;
 }
 
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 static int mpp_procfs_remove(struct mpp_service *srv)
 {
 	if (srv->procfs) {
@@ -383,17 +365,6 @@ static int mpp_procfs_init(struct mpp_service *srv)
 
 	return 0;
 }
-#else
-static inline int mpp_procfs_remove(struct mpp_service *srv)
-{
-	return 0;
-}
-
-static inline int mpp_procfs_init(struct mpp_service *srv)
-{
-	return 0;
-}
-#endif
 
 static int mpp_service_probe(struct platform_device *pdev)
 {
@@ -471,20 +442,8 @@ static int mpp_service_probe(struct platform_device *pdev)
 	mpp_procfs_init(srv);
 
 	/* register sub drivers */
-	MPP_REGISTER_DRIVER(srv, HAS_RKVDEC, RKVDEC, rkvdec);
-	MPP_REGISTER_DRIVER(srv, HAS_RKVENC, RKVENC, rkvenc);
-	MPP_REGISTER_DRIVER(srv, HAS_VDPU1, VDPU1, vdpu1);
-	MPP_REGISTER_DRIVER(srv, HAS_VEPU1, VEPU1, vepu1);
-	MPP_REGISTER_DRIVER(srv, HAS_VDPU2, VDPU2, vdpu2);
-	MPP_REGISTER_DRIVER(srv, HAS_VEPU2, VEPU2, vepu2);
-	MPP_REGISTER_DRIVER(srv, HAS_VEPU22, VEPU22, vepu22);
-	MPP_REGISTER_DRIVER(srv, HAS_IEP2, IEP2, iep2);
-	MPP_REGISTER_DRIVER(srv, HAS_JPGDEC, JPGDEC, jpgdec);
-	MPP_REGISTER_DRIVER(srv, HAS_JPGENC, JPGENC, jpgenc);
-	MPP_REGISTER_DRIVER(srv, HAS_RKVDEC2, RKVDEC2, rkvdec2);
-	MPP_REGISTER_DRIVER(srv, HAS_RKVENC2, RKVENC2, rkvenc2);
-	MPP_REGISTER_DRIVER(srv, HAS_AV1DEC, AV1DEC, av1dec);
-	MPP_REGISTER_DRIVER(srv, HAS_VDPP, VDPP, vdpp);
+	MPP_REGISTER_DRIVER(srv, RKVDEC2, rkvdec2);
+	MPP_REGISTER_DRIVER(srv, RKVENC2, rkvenc2);
 
 	dev_info(dev, "probe success\n");
 
@@ -531,7 +490,6 @@ static const struct of_device_id mpp_dt_ids[] = {
 	{ },
 };
 MODULE_DEVICE_TABLE(of, mpp_dt_ids);
-
 
 static struct platform_driver mpp_service_driver = {
 	.probe = mpp_service_probe,

@@ -148,13 +148,8 @@ static void rga_shadow_sync_data(struct rga_virt_addr *virt_addr, bool to_shadow
 		void *orig_vaddr;
 		void *shadow_vaddr;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
 		orig_vaddr = kmap_local_page(shadow->orig_page);
 		shadow_vaddr = kmap_local_page(shadow->shadow_page);
-#else
-		orig_vaddr = kmap_atomic(shadow->orig_page);
-		shadow_vaddr = kmap_atomic(shadow->shadow_page);
-#endif
 
 		if (to_shadow) {
 			memcpy(shadow_vaddr + shadow->offset,
@@ -166,13 +161,8 @@ static void rga_shadow_sync_data(struct rga_virt_addr *virt_addr, bool to_shadow
 			       shadow->len);
 		}
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
 		kunmap_local(shadow_vaddr);
 		kunmap_local(orig_vaddr);
-#else
-		kunmap_atomic(shadow_vaddr);
-		kunmap_atomic(orig_vaddr);
-#endif
 	}
 }
 
@@ -188,102 +178,13 @@ static inline void rga_shadow_copy_from_shadow(struct rga_virt_addr *virt_addr)
 
 static void rga_current_mm_read_lock(struct mm_struct *mm)
 {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	mmap_read_lock(mm);
-#else
-	down_read(&mm->mmap_sem);
-#endif
 }
 
 static void rga_current_mm_read_unlock(struct mm_struct *mm)
 {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 	mmap_read_unlock(mm);
-#else
-	up_read(&mm->mmap_sem);
-#endif
 }
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
-static int rga_get_user_pages_from_vma(struct page **pages, unsigned long Memory,
-				       uint32_t pageCount, struct mm_struct *current_mm)
-{
-	int ret = 0;
-	int i;
-	struct vm_area_struct *vma;
-	spinlock_t *ptl;
-	pte_t *pte;
-	pgd_t *pgd;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-	p4d_t *p4d;
-#endif
-	pud_t *pud;
-	pmd_t *pmd;
-	unsigned long pfn;
-
-	for (i = 0; i < pageCount; i++) {
-		vma = find_vma(current_mm, (Memory + i) << PAGE_SHIFT);
-		if (!vma) {
-			rga_err("page[%d] failed to get vma\n", i);
-			ret = RGA_OUT_OF_RESOURCES;
-			break;
-		}
-
-		pgd = pgd_offset(current_mm, (Memory + i) << PAGE_SHIFT);
-		if (pgd_none(*pgd) || unlikely(pgd_bad(*pgd))) {
-			rga_err("page[%d] failed to get pgd\n", i);
-			ret = RGA_OUT_OF_RESOURCES;
-			break;
-		}
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-		/*
-		 * In the four-level page table,
-		 * it will do nothing and return pgd.
-		 */
-		p4d = p4d_offset(pgd, (Memory + i) << PAGE_SHIFT);
-		if (p4d_none(*p4d) || unlikely(p4d_bad(*p4d))) {
-			rga_err("page[%d] failed to get p4d\n", i);
-			ret = RGA_OUT_OF_RESOURCES;
-			break;
-		}
-
-		pud = pud_offset(p4d, (Memory + i) << PAGE_SHIFT);
-#else
-		pud = pud_offset(pgd, (Memory + i) << PAGE_SHIFT);
-#endif
-
-		if (pud_none(*pud) || unlikely(pud_bad(*pud))) {
-			rga_err("page[%d] failed to get pud\n", i);
-			ret = RGA_OUT_OF_RESOURCES;
-			break;
-		}
-		pmd = pmd_offset(pud, (Memory + i) << PAGE_SHIFT);
-		if (pmd_none(*pmd) || unlikely(pmd_bad(*pmd))) {
-			rga_err("page[%d] failed to get pmd\n", i);
-			ret = RGA_OUT_OF_RESOURCES;
-			break;
-		}
-		pte = pte_offset_map_lock(current_mm, pmd,
-					  (Memory + i) << PAGE_SHIFT, &ptl);
-		if (pte_none(*pte)) {
-			rga_err("page[%d] failed to get pte\n", i);
-			pte_unmap_unlock(pte, ptl);
-			ret = RGA_OUT_OF_RESOURCES;
-			break;
-		}
-
-		pfn = pte_pfn(*pte);
-		pages[i] = pfn_to_page(pfn);
-		pte_unmap_unlock(pte, ptl);
-	}
-
-	if (ret == RGA_OUT_OF_RESOURCES && i > 0)
-		rga_err("Only get buffer %d byte from vma, but current image required %d byte",
-			(int)(i * PAGE_SIZE), (int)(pageCount * PAGE_SIZE));
-
-	return ret;
-}
-#endif
 
 static int rga_get_user_pages(struct page **pages, unsigned long Memory,
 			      uint32_t pageCount, int writeFlag,
@@ -295,25 +196,8 @@ static int rga_get_user_pages(struct page **pages, unsigned long Memory,
 
 	rga_current_mm_read_lock(current_mm);
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 168) && \
-    LINUX_VERSION_CODE < KERNEL_VERSION(4, 5, 0)
-	result = get_user_pages(current, current_mm, Memory << PAGE_SHIFT,
-				pageCount, writeFlag ? FOLL_WRITE : 0,
-				pages, NULL);
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
-	result = get_user_pages(current, current_mm, Memory << PAGE_SHIFT,
-				pageCount, writeFlag ? FOLL_WRITE : 0, 0, pages, NULL);
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
-	result = get_user_pages_remote(current, current_mm,
-				       Memory << PAGE_SHIFT,
-				       pageCount, writeFlag ? FOLL_WRITE : 0, pages, NULL, NULL);
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(6, 5, 0)
-	result = get_user_pages_remote(current_mm, Memory << PAGE_SHIFT,
-				       pageCount, writeFlag ? FOLL_WRITE : 0, pages, NULL, NULL);
-#else
 	result = get_user_pages_remote(current_mm, Memory << PAGE_SHIFT,
 				       pageCount, writeFlag ? FOLL_WRITE : 0, pages, NULL);
-#endif
 
 	if (result > 0 && result >= pageCount) {
 		ret = result;
@@ -322,11 +206,7 @@ static int rga_get_user_pages(struct page **pages, unsigned long Memory,
 			for (i = 0; i < result; i++)
 				put_page(pages[i]);
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
 		ret = result < 0 ? result : -EFAULT;
-#else
-		ret = rga_get_user_pages_from_vma(pages, Memory, pageCount, current_mm);
-#endif
 		if (ret < 0 && result > 0) {
 			rga_err("Only get buffer %d byte from user pages, but current image required %d byte\n",
 				(int)(result * PAGE_SIZE), (int)(pageCount * PAGE_SIZE));
@@ -1088,7 +968,6 @@ static void rga_mm_kref_release_buffer(struct kref *ref)
 	idr_remove(&mm->memory_idr, internal_buffer->handle);
 	mm->buffer_count--;
 	mutex_unlock(&mm->lock);
-
 
 	rga_mm_unmap_buffer(internal_buffer);
 	kfree(internal_buffer);

@@ -39,7 +39,6 @@
 #include <linux/time.h>
 #include <linux/timer.h>
 #include <linux/uaccess.h>
-#include <linux/version.h>
 #include <linux/vmalloc.h>
 #include <linux/wait.h>
 #include <linux/pm_runtime.h>
@@ -52,15 +51,9 @@
 #include <linux/iova.h>
 #include <linux/pagemap.h>
 
-#ifdef CONFIG_DMABUF_CACHE
-#include <linux/dma-buf-cache.h>
-#else
 #include <linux/dma-buf.h>
-#endif
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
 #include <linux/dma-map-ops.h>
-#endif
 
 #include <linux/hrtimer.h>
 
@@ -74,11 +67,6 @@
 
 /* timer interval: 1000ms */
 #define RGA_TIMER_INTERVAL_NS 1000000000
-
-#if ((defined(CONFIG_RK_IOMMU) || defined(CONFIG_ROCKCHIP_IOMMU)) \
-	&& defined(CONFIG_ION_ROCKCHIP))
-#define CONFIG_RGA_IOMMU
-#endif
 
 /* Driver information */
 #define DRIVER_DESC		"RGA multicore Device Driver"
@@ -224,7 +212,6 @@ struct rga_internal_buffer {
 	unsigned long size;
 
 	struct rga_memory_parm memory_parm;
-
 
 	struct mm_struct *current_mm;
 
@@ -477,13 +464,7 @@ struct rga_drvdata_t {
 
 	struct rga_session_manager *session_manager;
 
-#ifdef CONFIG_ROCKCHIP_RGA_ASYNC
 	struct rga_fence_context *fence_ctx;
-#endif
-
-#ifdef CONFIG_ROCKCHIP_RGA_DEBUGGER
-	struct rga_debugger *debugger;
-#endif
 
 	bool shutdown;
 	struct rw_semaphore rwsem;

@@ -778,7 +778,6 @@ err_free_node:
 	return ret;
 }
 
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 int rkvdec2_link_procfs_init(struct mpp_dev *mpp)
 {
 	struct rkvdec2_dev *dec = to_rkvdec2_dev(mpp);
@@ -795,12 +794,6 @@ int rkvdec2_link_procfs_init(struct mpp_dev *mpp)
 
 	return 0;
 }
-#else
-int rkvdec2_link_procfs_init(struct mpp_dev *mpp)
-{
-	return 0;
-}
-#endif
 
 int rkvdec2_link_init(struct platform_device *pdev, struct rkvdec2_dev *dec)
 {
@@ -1033,7 +1026,6 @@ static int rkvdec2_link_iommu_fault_handle(struct iommu_domain *iommu,
 	struct mpp_taskqueue *queue;
 	unsigned long flags;
 	u32 dump_mem_region = 0;
-
 
 	dev_err(iommu_dev, "fault addr 0x%08lx status %x arg %p\n",
 		iova, status, arg);

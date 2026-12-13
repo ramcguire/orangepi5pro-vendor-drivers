@@ -382,7 +382,6 @@ static void rga_cancel_timer(void)
 	hrtimer_cancel(&timer);
 }
 
-#ifndef RGA_DISABLE_PM
 int rga_power_enable(struct rga_scheduler_t *scheduler)
 {
 	int ret = -EINVAL;
@@ -463,21 +462,6 @@ static void rga_power_disable_all(void)
 		rga_power_disable(scheduler);
 	}
 }
-
-#else
-int rga_power_enable(struct rga_scheduler_t *scheduler)
-{
-	return 0;
-}
-
-int rga_power_disable(struct rga_scheduler_t *scheduler)
-{
-	return 0;
-}
-
-static inline void rga_power_enable_all(void) {}
-static inline void rga_power_disable_all(void) {}
-#endif /* #ifndef RGA_DISABLE_PM */
 
 static int rga_session_manager_init(struct rga_session_manager **session_manager_ptr)
 {
@@ -980,12 +964,6 @@ static long rga_ioctl(struct file *file, uint32_t cmd, unsigned long arg)
 	if (DEBUGGER_EN(NONUSE))
 		return 0;
 
-	if (cmd == RGA_BLIT_ASYNC && !IS_ENABLED(CONFIG_ROCKCHIP_RGA_ASYNC)) {
-		rga_log("The current driver does not support asynchronous mode, please enable CONFIG_ROCKCHIP_RGA_ASYNC.\n");
-
-		return -EINVAL;
-	}
-
 	down_read(&session->release_rwsem);
 	down_read(&rga_drvdata->rwsem);
 
@@ -1015,28 +993,16 @@ static long rga_ioctl(struct file *file, uint32_t cmd, unsigned long arg)
 		sscanf(rga->scheduler[i]->version.str, "%x.%x.%*x",
 			 &major_version, &minor_version);
 		snprintf(version, 5, "%x.%02x", major_version, minor_version);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0))
 		/* TODO: userspcae to get version */
 		if (copy_to_user((void *)arg, version, sizeof(version)))
 			ret = -EFAULT;
-#else
-		if (copy_to_user((void *)arg, RGA3_VERSION,
-				 sizeof(RGA3_VERSION)))
-			ret = -EFAULT;
-#endif
 		break;
 	case RGA2_GET_VERSION:
 		for (i = 0; i < rga->num_of_scheduler; i++) {
 			if (rga->scheduler[i]->ops == &rga2_ops) {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0))
 				if (copy_to_user((void *)arg, rga->scheduler[i]->version.str,
 					sizeof(rga->scheduler[i]->version.str)))
 					ret = -EFAULT;
-#else
-				if (copy_to_user((void *)arg, RGA3_VERSION,
-						sizeof(RGA3_VERSION)))
-					ret = -EFAULT;
-#endif
 				else
 					ret = true;
 
@@ -1132,47 +1098,6 @@ static long rga_ioctl(struct file *file, uint32_t cmd, unsigned long arg)
 
 	return ret;
 }
-
-#ifdef CONFIG_ROCKCHIP_RGA_DEBUGGER
-static int rga_debugger_init(struct rga_debugger **debugger_p)
-{
-	struct rga_debugger *debugger;
-
-	*debugger_p = kzalloc(sizeof(struct rga_debugger), GFP_KERNEL);
-	if (*debugger_p == NULL) {
-		pr_err("can not alloc for rga debugger\n");
-		return -ENOMEM;
-	}
-
-	debugger = *debugger_p;
-
-#ifdef CONFIG_ROCKCHIP_RGA_DEBUG_FS
-	mutex_init(&debugger->debugfs_lock);
-	INIT_LIST_HEAD(&debugger->debugfs_entry_list);
-#endif
-
-#ifdef CONFIG_ROCKCHIP_RGA_PROC_FS
-	mutex_init(&debugger->procfs_lock);
-	INIT_LIST_HEAD(&debugger->procfs_entry_list);
-#endif
-
-	rga_debugfs_init();
-	rga_procfs_init();
-
-	return 0;
-}
-
-static int rga_debugger_remove(struct rga_debugger **debugger_p)
-{
-	rga_debugfs_remove();
-	rga_procfs_remove();
-
-	kfree(*debugger_p);
-	*debugger_p = NULL;
-
-	return 0;
-}
-#endif
 
 static int rga_open(struct inode *inode, struct file *file)
 {
@@ -1453,8 +1378,6 @@ static int rga_drv_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-
-#ifndef RGA_DISABLE_PM
 	/* clk init */
 	ret = devm_clk_bulk_get_all(dev, &scheduler->clks);
 	if (ret < 1) {
@@ -1478,7 +1401,6 @@ static int rga_drv_probe(struct platform_device *pdev)
 		dev_err(dev, "failed to enable clk\n");
 		goto pm_disable;
 	}
-#endif /* #ifndef RGA_DISABLE_PM */
 
 	scheduler->ops->get_version(scheduler);
 
@@ -1516,11 +1438,9 @@ static int rga_drv_probe(struct platform_device *pdev)
 	data->num_of_scheduler++;
 	data->device_count[match_data->device_type]++;
 
-#ifndef RGA_DISABLE_PM
 	clk_bulk_disable_unprepare(scheduler->num_clks, scheduler->clks);
 
 	pm_runtime_put_sync(dev);
-#endif /* #ifndef RGA_DISABLE_PM */
 
 	if (scheduler->data->mmu == RGA_IOMMU) {
 		scheduler->iommu_info = rga_iommu_probe(dev);
@@ -1543,20 +1463,14 @@ static int rga_drv_probe(struct platform_device *pdev)
 
 	return 0;
 
-#ifndef RGA_DISABLE_PM
 pm_disable:
 	device_init_wakeup(dev, false);
 	pm_runtime_disable(dev);
-#endif /* #ifndef RGA_DISABLE_PM */
 
 	return ret;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0)
-static int rga_drv_remove(struct platform_device *pdev)
-#else
 static void rga_drv_remove(struct platform_device *pdev)
-#endif
 {
 	struct rga_scheduler_t *scheduler = NULL;
 
@@ -1567,16 +1481,11 @@ static void rga_drv_remove(struct platform_device *pdev)
 	if (scheduler)
 		rga_request_scheduler_shutdown(scheduler);
 
-#ifndef RGA_DISABLE_PM
 	device_init_wakeup(&pdev->dev, false);
 	pm_runtime_disable(&pdev->dev);
-#endif /* #ifndef RGA_DISABLE_PM */
 
 	up_write(&rga_drvdata->rwsem);
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0)
-	return 0;
-#endif
 }
 
 static void rga_drv_shutdown(struct platform_device *pdev)
@@ -1669,13 +1578,7 @@ static int __init rga_init(void)
 
 	rga_session_manager_init(&rga_drvdata->session_manager);
 
-#ifdef CONFIG_ROCKCHIP_RGA_ASYNC
 	rga_fence_context_init(&rga_drvdata->fence_ctx);
-#endif
-
-#ifdef CONFIG_ROCKCHIP_RGA_DEBUGGER
-	rga_debugger_init(&rga_drvdata->debugger);
-#endif
 
 	pr_info("Module initialized. v%s\n", DRIVER_VERSION);
 
@@ -1710,13 +1613,7 @@ static void __exit rga_exit(void)
 {
 	int i;
 
-#ifdef CONFIG_ROCKCHIP_RGA_DEBUGGER
-	rga_debugger_remove(&rga_drvdata->debugger);
-#endif
-
-#ifdef CONFIG_ROCKCHIP_RGA_ASYNC
 	rga_fence_context_remove(&rga_drvdata->fence_ctx);
-#endif
 
 	rga_mm_remove(&rga_drvdata->mm);
 
@@ -1747,24 +1644,12 @@ static void __exit rga_exit(void)
 	pr_info("Module exited. v%s\n", DRIVER_VERSION);
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0))
-#ifdef CONFIG_ROCKCHIP_THUNDER_BOOT
-module_init(rga_init);
-#elif defined CONFIG_VIDEO_REVERSE_IMAGE
-fs_initcall(rga_init);
-#else
 late_initcall(rga_init);
-#endif
-#else
-fs_initcall(rga_init);
-#endif
 module_exit(rga_exit);
 
 /* Module information */
 MODULE_AUTHOR("putin.li@rock-chips.com");
 MODULE_DESCRIPTION("Driver for rga device");
 MODULE_LICENSE("GPL");
-#ifdef MODULE_IMPORT_NS
 MODULE_IMPORT_NS("DMA_BUF");
 MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
-#endif

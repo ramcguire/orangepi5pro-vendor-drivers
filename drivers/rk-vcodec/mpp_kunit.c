@@ -11,9 +11,7 @@
 
 #include "mpp_debug.h"
 #include "mpp_common.h"
-#if IS_ENABLED(CONFIG_ROCKCHIP_MPP_RKVDEC2)
 #include "mpp_rkvdec2_link.h"
-#endif
 
 MODULE_IMPORT_NS("EXPORTED_FOR_KUNIT_TESTING");
 
@@ -206,7 +204,6 @@ static struct kunit_suite mpp_check_req_suite = {
 
 static void rkvdec2_ccu_timeout_thresholds(struct kunit *test)
 {
-#if IS_ENABLED(CONFIG_ROCKCHIP_MPP_RKVDEC2)
 	static const struct {
 		u32 pixels, threshold;
 	} cases[] = {
@@ -227,9 +224,6 @@ static void rkvdec2_ccu_timeout_thresholds(struct kunit *test)
 		KUNIT_EXPECT_EQ_MSG(test, rkvdec2_ccu_get_timeout_threshold(task),
 				    cases[i].threshold, "%u pixels", cases[i].pixels);
 	}
-#else
-	kunit_skip(test, "CONFIG_ROCKCHIP_MPP_RKVDEC2 is off");
-#endif
 }
 
 static struct kunit_case rkvdec2_ccu_timeout_cases[] = {

@@ -9,8 +9,6 @@
 
 #include <asm/cacheflush.h>
 #include <linux/delay.h>
-#include <linux/devfreq.h>
-#include <linux/devfreq_cooling.h>
 #include <linux/iopoll.h>
 #include <linux/mmzone.h>
 #include <linux/interrupt.h>
@@ -29,15 +27,6 @@
 #include <linux/nospec.h>
 #include <linux/workqueue.h>
 #include <soc/rockchip/pm_domains.h>
-#ifdef CONFIG_ROCKCHIP_MPP_RKVENC2_DEVFREQ
-#include <soc/rockchip/rockchip_ipa.h>
-#include <soc/rockchip/rockchip_opp_select.h>
-#include <soc/rockchip/rockchip_system_monitor.h>
-#endif
-
-#ifdef CONFIG_ROCKCHIP_MPP_RKVENC2_DEVFREQ
-#include "../../../devfreq/governor.h"
-#endif
 
 #include "mpp_debug.h"
 #include "mpp_iommu.h"
@@ -58,11 +47,6 @@
 		container_of(ctx, struct rkvenc_task, mpp_task)
 #define to_rkvenc_dev(dev)		\
 		container_of(dev, struct rkvenc_dev, mpp)
-
-#ifdef CONFIG_ROCKCHIP_MPP_RKVENC2_DEVFREQ
-static DEFINE_MUTEX(venc_governor_mutex);
-static int venc_governor_count;
-#endif
 
 enum RKVENC_FORMAT_TYPE {
 	RKVENC_FMT_BASE		= 0x0000,
@@ -318,9 +302,7 @@ struct rkvenc_dev {
 	struct mpp_clk_info hclk_info;
 	struct mpp_clk_info core_clk_info;
 	u32 default_max_load;
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 	struct proc_dir_entry *procfs;
-#endif
 	struct reset_control *rst_a;
 	struct reset_control *rst_h;
 	struct reset_control *rst_core;
@@ -337,13 +319,6 @@ struct rkvenc_dev {
 
 	u32 bs_overflow;
 
-#ifdef CONFIG_ROCKCHIP_MPP_RKVENC2_DEVFREQ
-	struct devfreq *devfreq;
-	unsigned long core_rate_hz;
-	unsigned long core_current_rate_hz;
-	struct rockchip_opp_info opp_info;
-	struct monitor_dev_info *mdev_info;
-#endif
 };
 
 struct rkvenc_ccu {
@@ -2032,7 +2007,6 @@ static int rkvenc_init_session(struct mpp_session *session)
 	return 0;
 }
 
-#ifdef CONFIG_ROCKCHIP_MPP_PROC_FS
 static int rkvenc_procfs_remove(struct mpp_dev *mpp)
 {
 	struct rkvenc_dev *enc = to_rkvenc_dev(mpp);
@@ -2156,240 +2130,6 @@ static int rkvenc_procfs_ccu_init(struct mpp_dev *mpp)
 done:
 	return 0;
 }
-#else
-static inline int rkvenc_procfs_remove(struct mpp_dev *mpp)
-{
-	return 0;
-}
-
-static inline int rkvenc_procfs_init(struct mpp_dev *mpp)
-{
-	return 0;
-}
-
-static inline int rkvenc_procfs_ccu_init(struct mpp_dev *mpp)
-{
-	return 0;
-}
-#endif
-
-#ifdef CONFIG_ROCKCHIP_MPP_RKVENC2_DEVFREQ
-static int rkvenc_devfreq_target(struct device *dev,
-				 unsigned long *freq, u32 flags)
-{
-	struct mpp_dev *mpp = dev_get_drvdata(dev);
-	struct rkvenc_dev *enc = to_rkvenc_dev(mpp);
-	struct devfreq *devfreq = enc->devfreq;
-	struct rockchip_opp_info *opp_info = &enc->opp_info;
-	struct dev_pm_opp *opp;
-	int ret = 0;
-
-	if (!opp_info->is_rate_volt_checked)
-		return -EINVAL;
-
-	opp = devfreq_recommended_opp(dev, freq, flags);
-	if (IS_ERR(opp))
-		return PTR_ERR(opp);
-	dev_pm_opp_put(opp);
-
-	if (*freq == enc->core_current_rate_hz)
-		return 0;
-
-	rockchip_opp_dvfs_lock(opp_info);
-	if (pm_runtime_active(dev))
-		opp_info->is_runtime_active = true;
-	else
-		opp_info->is_runtime_active = false;
-	ret = dev_pm_opp_set_rate(dev, *freq);
-	if (!ret) {
-		enc->core_current_rate_hz = *freq;
-		devfreq->last_status.current_frequency = *freq;
-	}
-	rockchip_opp_dvfs_unlock(opp_info);
-
-	return ret;
-}
-
-static int rkvenc_devfreq_get_dev_status(struct device *dev,
-					 struct devfreq_dev_status *stat)
-{
-	return 0;
-}
-
-static int rkvenc_devfreq_get_cur_freq(struct device *dev,
-				       unsigned long *freq)
-{
-	struct mpp_dev *mpp = dev_get_drvdata(dev);
-	struct rkvenc_dev *enc = to_rkvenc_dev(mpp);
-
-	*freq = enc->core_current_rate_hz;
-
-	return 0;
-}
-
-static struct devfreq_dev_profile rkvenc_devfreq_profile = {
-	.target	= rkvenc_devfreq_target,
-	.get_dev_status	= rkvenc_devfreq_get_dev_status,
-	.get_cur_freq = rkvenc_devfreq_get_cur_freq,
-	.is_cooling_device = true,
-};
-
-static int devfreq_venc_ondemand_func(struct devfreq *df, unsigned long *freq)
-{
-	struct rkvenc_dev *enc = df->data;
-
-	if (enc)
-		*freq = enc->core_rate_hz;
-	else
-		*freq = df->previous_freq;
-
-	return 0;
-}
-
-static int devfreq_venc_ondemand_handler(struct devfreq *devfreq,
-					 unsigned int event, void *data)
-{
-	return 0;
-}
-
-static struct devfreq_governor devfreq_venc_ondemand = {
-	.name = "venc_ondemand",
-	.get_target_freq = devfreq_venc_ondemand_func,
-	.event_handler = devfreq_venc_ondemand_handler,
-};
-
-static int rk3588_venc_set_read_margin(struct device *dev,
-				       struct rockchip_opp_info *opp_info,
-				       u32 rm)
-{
-	if (!opp_info->grf || !opp_info->volt_rm_tbl)
-		return 0;
-
-	if (rm == opp_info->current_rm || rm == UINT_MAX)
-		return 0;
-
-	dev_dbg(dev, "set rm to %d\n", rm);
-
-	regmap_write(opp_info->grf, 0x214, 0x001c0000 | (rm << 2));
-	regmap_write(opp_info->grf, 0x218, 0x001c0000 | (rm << 2));
-	regmap_write(opp_info->grf, 0x220, 0x003c0000 | (rm << 2));
-	regmap_write(opp_info->grf, 0x224, 0x003c0000 | (rm << 2));
-
-	opp_info->current_rm = rm;
-
-	return 0;
-}
-
-static const struct rockchip_opp_data rk3588_venc_opp_data = {
-	.set_read_margin = rk3588_venc_set_read_margin,
-};
-
-static const struct of_device_id rockchip_rkvenc_of_match[] = {
-	{
-		.compatible = "rockchip,rk3588",
-		.data = (void *)&rk3588_venc_opp_data,
-	},
-	{},
-};
-
-static struct monitor_dev_profile venc_mdevp = {
-	.type = MONITOR_TYPE_DEV,
-	.check_rate_volt = rockchip_monitor_check_rate_volt,
-	.low_temp_adjust = rockchip_monitor_dev_low_temp_adjust,
-	.high_temp_adjust = rockchip_monitor_dev_high_temp_adjust,
-};
-
-static int rkvenc_devfreq_init(struct mpp_dev *mpp)
-{
-	struct rkvenc_dev *enc = to_rkvenc_dev(mpp);
-	struct clk *clk_core = enc->core_clk_info.clk;
-	struct device *dev = mpp->dev;
-	struct rockchip_opp_info *opp_info = &enc->opp_info;
-	int ret = 0;
-
-	if (!clk_core)
-		return 0;
-
-	rockchip_get_opp_data(rockchip_rkvenc_of_match, opp_info);
-	ret = rockchip_init_opp_table(dev, opp_info, "clk_core", "venc");
-	if (ret) {
-		dev_err(dev, "failed to init_opp_table\n");
-		return ret;
-	}
-
-	mutex_lock(&venc_governor_mutex);
-	if (!venc_governor_count) {
-		ret = devfreq_add_governor(&devfreq_venc_ondemand);
-		if (ret) {
-			dev_err(dev, "failed to add venc_ondemand governor\n");
-			mutex_unlock(&venc_governor_mutex);
-			goto governor_err;
-		}
-	}
-	venc_governor_count++;
-	mutex_unlock(&venc_governor_mutex);
-
-	rkvenc_devfreq_profile.initial_freq = clk_get_rate(clk_core);
-	enc->core_rate_hz = rkvenc_devfreq_profile.initial_freq;
-	enc->devfreq = devm_devfreq_add_device(dev,
-					       &rkvenc_devfreq_profile,
-					       "venc_ondemand", (void *)enc);
-	if (IS_ERR(enc->devfreq)) {
-		ret = PTR_ERR(enc->devfreq);
-		enc->devfreq = NULL;
-		goto devfreq_err;
-	}
-
-	devfreq_register_opp_notifier(dev, enc->devfreq);
-
-	venc_mdevp.data = enc->devfreq;
-	venc_mdevp.opp_info = opp_info;
-	enc->mdev_info = rockchip_system_monitor_register(dev, &venc_mdevp);
-	if (IS_ERR(enc->mdev_info)) {
-		dev_dbg(dev, "without system monitor\n");
-		enc->mdev_info = NULL;
-	}
-
-	enc->core_current_rate_hz = clk_get_rate(clk_core);
-	enc->core_rate_hz = enc->core_current_rate_hz;
-	if (enc->devfreq->suspend_freq)
-		enc->devfreq->resume_freq = enc->core_current_rate_hz;
-	enc->devfreq->last_status.current_frequency = enc->core_current_rate_hz;
-	enc->devfreq->last_status.total_time = 1;
-	enc->devfreq->last_status.busy_time = 1;
-
-	return 0;
-
-devfreq_err:
-	mutex_lock(&venc_governor_mutex);
-	if (--venc_governor_count == 0)
-		devfreq_remove_governor(&devfreq_venc_ondemand);
-	mutex_unlock(&venc_governor_mutex);
-governor_err:
-	dev_pm_opp_of_remove_table(dev);
-
-	return ret;
-}
-
-static int rkvenc_devfreq_remove(struct mpp_dev *mpp)
-{
-	struct rkvenc_dev *enc = to_rkvenc_dev(mpp);
-
-	if (enc->mdev_info) {
-		rockchip_system_monitor_unregister(enc->mdev_info);
-		enc->mdev_info = NULL;
-	}
-	if (enc->devfreq)
-		devfreq_unregister_opp_notifier(mpp->dev, enc->devfreq);
-	mutex_lock(&venc_governor_mutex);
-	if (--venc_governor_count == 0)
-		devfreq_remove_governor(&devfreq_venc_ondemand);
-	mutex_unlock(&venc_governor_mutex);
-	rockchip_uninit_opp_table(mpp->dev, &enc->opp_info);
-
-	return 0;
-}
-#endif
 
 static int rkvenc_init(struct mpp_dev *mpp)
 {
@@ -2427,20 +2167,11 @@ static int rkvenc_init(struct mpp_dev *mpp)
 	if (!enc->rst_core)
 		mpp_err("No core reset resource define\n");
 
-#ifdef CONFIG_ROCKCHIP_MPP_RKVENC2_DEVFREQ
-	ret = rkvenc_devfreq_init(mpp);
-	if (ret)
-		mpp_err("failed to add venc devfreq\n");
-#endif
-
 	return 0;
 }
 
 static int rkvenc_exit(struct mpp_dev *mpp)
 {
-#ifdef CONFIG_ROCKCHIP_MPP_RKVENC2_DEVFREQ
-	rkvenc_devfreq_remove(mpp);
-#endif
 
 	return 0;
 }
@@ -2481,10 +2212,6 @@ static int rkvenc_reset(struct mpp_dev *mpp)
 
 	mpp_debug_enter();
 
-#ifdef CONFIG_ROCKCHIP_MPP_RKVENC2_DEVFREQ
-	if (enc->devfreq)
-		mutex_lock(&enc->devfreq->lock);
-#endif
 	/* safe reset first*/
 	ret = rkvenc_soft_reset(mpp);
 
@@ -2512,11 +2239,6 @@ static int rkvenc_reset(struct mpp_dev *mpp)
 	}
 
 	mpp_dbg_core("core %d reset idle %lx\n", mpp->core_id, queue->core_idle);
-
-#ifdef CONFIG_ROCKCHIP_MPP_RKVENC2_DEVFREQ
-	if (enc->devfreq)
-		mutex_unlock(&enc->devfreq->lock);
-#endif
 
 	mpp_debug_leave();
 
@@ -2552,26 +2274,6 @@ static int rkvenc_set_freq(struct mpp_dev *mpp, struct mpp_task *mpp_task)
 
 	mpp_clk_set_rate(&enc->aclk_info, task->clk_mode);
 
-#ifdef CONFIG_ROCKCHIP_MPP_RKVENC2_DEVFREQ
-	if (enc->devfreq) {
-		unsigned long core_rate_hz;
-
-		mutex_lock(&enc->devfreq->lock);
-		core_rate_hz = mpp_get_clk_info_rate_hz(&enc->core_clk_info, task->clk_mode);
-		if (enc->core_rate_hz != core_rate_hz) {
-			enc->core_rate_hz = core_rate_hz;
-			update_devfreq(enc->devfreq);
-		} else {
-			/*
-			 * Restore frequency when frequency is changed by
-			 * rkvenc_reduce_freq()
-			 */
-			clk_set_rate(enc->core_clk_info.clk, enc->core_current_rate_hz);
-		}
-		mutex_unlock(&enc->devfreq->lock);
-		return 0;
-	}
-#endif
 	mpp_clk_set_rate(&enc->core_clk_info, task->clk_mode);
 
 	return 0;
@@ -2859,37 +2561,6 @@ static const struct of_device_id mpp_rkvenc_dt_match[] = {
 		.compatible = "rockchip,rkv-encoder-v2",
 		.data = &rkvenc_v2_data,
 	},
-#ifdef CONFIG_CPU_RK3576
-	{
-		.compatible = "rockchip,rkv-encoder-rk3576-core",
-		.data = &rkvenc_rk3576_ccu_data,
-	},
-	{
-		.compatible = "rockchip,rkv-encoder-rk3576-ccu",
-	},
-	{
-		.compatible = "rockchip,rkv-encoder-rk3576",
-		.data = &rkvenc_510_data,
-	},
-#endif
-#ifdef CONFIG_CPU_RV1126B
-	{
-		.compatible = "rockchip,rkv-encoder-rv1126b",
-		.data = &rkvenc_511_data,
-	},
-#endif
-#ifdef CONFIG_CPU_RK3528
-	{
-		.compatible = "rockchip,rkv-encoder-rk3528",
-		.data = &rkvenc_540c_data,
-	},
-#endif
-#ifdef CONFIG_CPU_RK3562
-	{
-		.compatible = "rockchip,rkv-encoder-rk3562",
-		.data = &rkvenc_540c_data,
-	},
-#endif
 	{
 		.compatible = "rockchip,rkv-encoder-v2-core",
 		.data = &rkvenc_ccu_data,
@@ -2900,7 +2571,6 @@ static const struct of_device_id mpp_rkvenc_dt_match[] = {
 	{},
 };
 MODULE_DEVICE_TABLE(of, mpp_rkvenc_dt_match);
-
 
 static int rkvenc_ccu_probe(struct platform_device *pdev)
 {
@@ -3098,7 +2768,6 @@ static int rkvenc2_iommu_fault_handle(struct iommu_domain *iommu,
 			}
 		}
 	}
-
 
 	mpp_task = mpp->cur_task;
 	dev_info(mpp->dev, "core %d page fault found dchs %08x\n",

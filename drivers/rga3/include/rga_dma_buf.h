@@ -9,33 +9,17 @@
 #ifndef __RGA3_DMA_BUF_H__
 #define __RGA3_DMA_BUF_H__
 
-#ifdef CONFIG_ROCKCHIP_RGA_GENPOOL
-#include <linux/genalloc.h>
-#else
 #include <linux/dmapool.h>
-#endif
 
 #include "rga_drv.h"
 
 struct rga_dma_buf_pool {
-#ifdef CONFIG_ROCKCHIP_RGA_GENPOOL
-	struct gen_pool *pool;
-#else
 	struct dma_pool *pool;
-#endif
 	struct rga_dma_buffer *dma_buf;
 	size_t block_size;
 
 	struct rga_scheduler_t *scheduler;
 };
-
-#ifndef for_each_sgtable_sg
-/*
- * Loop over each sg element in the given sg_table object.
- */
-#define for_each_sgtable_sg(sgt, sg, i)		\
-	for_each_sg((sgt)->sgl, sg, (sgt)->orig_nents, i)
-#endif
 
 int rga_virtual_memory_check(void *vaddr, u32 w, u32 h, u32 format, int fd);
 int rga_dma_memory_check(struct rga_dma_buffer *rga_dma_buffer, struct rga_img_info_t *img);
