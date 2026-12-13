@@ -23,7 +23,8 @@ endif
 export DPKG_DEB_THREADS_MAX := 1
 OUT ?= out
 src := $(abspath $(OUT))/src
-root := $(abspath $(OUT))/deb
+# Not in out/: under WSL, /mnt/c keeps no modes. Made on first use.
+root = $(eval root := $(shell mktemp -d))$(root)
 deb := $(abspath $(OUT))/$(NAME)_$(VERSION)_all.deb
 dtbos := $(patsubst dkms/overlays/%.dts,$(OUT)/dtbo/%.dtbo,$(wildcard dkms/overlays/*.dts))
 overlays := $(notdir $(basename $(dtbos)))
@@ -56,11 +57,11 @@ $(OUT)/dtbo/%.dtbo: dkms/overlays/%.dts FORCE
 FORCE:
 
 deb: src $(dtbos)
-	rm -rf $(root)
 	$(foreach p,$(PACKAGES),\
 		install -d $(root)/usr/src/$(p)-$(VERSION) && \
 		cp -R $(src)/$(p)/. $(root)/usr/src/$(p)-$(VERSION)/ && \
 		$(fill) -e 's/@PACKAGE@/$(p)/' -e 's/@MODULE@/$(subst -,_,$(p))/' dkms/dkms.conf.in > $(root)/usr/src/$(p)-$(VERSION)/dkms.conf &&) true
+	find $(root)/usr/src -type f -exec chmod 644 {} +
 	install -D -m 644 dkms/60-rockchip-vendor.rules $(root)/usr/lib/udev/rules.d/60-rockchip-vendor.rules
 	install -D -m 644 dkms/modprobe.conf $(root)/usr/lib/modprobe.d/$(NAME).conf
 	install -d $(root)/usr/lib/$(NAME)
