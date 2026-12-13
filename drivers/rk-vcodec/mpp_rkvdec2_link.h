@@ -104,10 +104,6 @@ struct rkvdec_link_info {
 	/* current read back addr in table buffer */
 	u32 tb_reg_r;
 	/* secondary enable in table buffer */
-	int tb_reg_debug;
-	int tb_reg_seg0;
-	int tb_reg_seg1;
-	int tb_reg_seg2;
 	int tb_reg_second_en;
 	u32 part_w_num;
 	u32 part_r_num;
@@ -118,27 +114,13 @@ struct rkvdec_link_info {
 	/* interrupt read back in table buffer */
 	u32 tb_reg_int;
 	u32 tb_reg_cycle;
-	bool hack_setup;
 	struct rkvdec_link_status reg_status;
 
 	/* for next link node addr */
 	u32 next_addr_base;
 
-	/* register for vdpu383 later */
-	u32 ip_reset_base;
-	u32 ip_reset_en;
 	u32 irq_base;
-	u32 irq_mask;
-	u32 status_base;
-	u32 status_mask;
 	u32 err_mask;
-	u32 ip_reset_mask;
-	u32 ip_time_base;
-	u32 en_base;
-	u32 ip_en_base;
-	u32 ip_en_val;
-
-	u32 en_sw_iommu_zap;
 };
 
 struct rkvdec_link_dev {
@@ -154,7 +136,6 @@ struct rkvdec_link_dev {
 	u32 decoded;
 	u32 total;
 	u32 error;
-	u32 hack_task_running;
 
 	struct rkvdec_link_info *info;
 	struct mpp_dma_buffer *table;
@@ -211,13 +192,7 @@ struct rkvdec2_ccu {
 	u32 timeout_flag;
 };
 
-extern struct rkvdec_link_info rkvdec_link_rk356x_hw_info;
 extern struct rkvdec_link_info rkvdec_link_v2_hw_info;
-extern struct rkvdec_link_info rkvdec_link_vdpu382_hw_info;
-extern struct rkvdec_link_info rkvdec_link_vdpu383_hw_info;
-extern struct rkvdec_link_info rkvdec_link_vdpu384a_hw_info;
-
-int rkvdec_link_dump(struct mpp_dev *mpp);
 
 int rkvdec2_link_init(struct platform_device *pdev, struct rkvdec2_dev *dec);
 int rkvdec2_link_procfs_init(struct mpp_dev *mpp);
@@ -248,9 +223,6 @@ void rkvdec2_hard_ccu_worker(struct kthread_work *work_s);
 int rkvdec2_hard_ccu_iommu_fault_handle(struct iommu_domain *iommu,
 					struct device *iommu_dev,
 					unsigned long iova, int status, void *arg);
-
-/* for special handle */
-int rkvdec_vdpu383_link_irq(struct mpp_dev *mpp);
 
 #if IS_ENABLED(CONFIG_KUNIT)
 /* Static without KUnit. */

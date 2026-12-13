@@ -351,7 +351,7 @@ static int mpp_procfs_init(struct mpp_service *srv)
 	/* for show session info */
 	proc_create_single_data("sessions-summary", 0444,
 				srv->procfs, mpp_show_session_summary, srv);
-	/* show support dev cmd */
+	/* MPP only queries command support if this exists. */
 	proc_create_single("supports-cmd", 0444, srv->procfs, mpp_show_support_cmd);
 	/* show support devices */
 	proc_create_single_data("supports-device", 0444,

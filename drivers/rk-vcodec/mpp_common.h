@@ -201,7 +201,6 @@ struct mpp_hw_info {
 	int reg_fmt;
 	u32 reg_ret_status;
 	void *link_info;
-	u32 magic_base;
 };
 
 struct mpp_trans_info {
@@ -564,7 +563,6 @@ struct mpp_service {
  * @set_freq	Set freq to hardware.
  * @reduce_freq	Reduce freq when hardware is not running.
  * @reset	When error, reset hardware.
- * @hack_run	Hack run for some soc
  */
 struct mpp_hw_ops {
 	int (*init)(struct mpp_dev *mpp);
@@ -578,7 +576,6 @@ struct mpp_hw_ops {
 	int (*reduce_freq)(struct mpp_dev *mpp);
 	int (*reset)(struct mpp_dev *mpp);
 	int (*set_grf)(struct mpp_dev *mpp);
-	int (*hack_run)(struct mpp_dev *mpp);
 };
 
 /*
@@ -621,7 +618,6 @@ struct mpp_dev_ops {
 	int (*free_session)(struct mpp_session *session);
 	int (*dump_session)(struct mpp_session *session, struct seq_file *seq);
 	int (*dump_dev)(struct mpp_dev *mpp);
-	int (*link_irq)(struct mpp_dev *mpp);
 };
 
 struct mpp_taskqueue *mpp_taskqueue_init(struct device *dev);
@@ -661,7 +657,6 @@ int mpp_task_dump_hw_reg(struct mpp_dev *mpp);
 void mpp_task_dump_timing(struct mpp_task *task, s64 time_diff);
 
 void mpp_reg_show(struct mpp_dev *mpp, u32 offset);
-void mpp_reg_show_range(struct mpp_dev *mpp, u32 start, u32 end);
 void mpp_free_task(struct kref *ref);
 
 void mpp_session_deinit(struct mpp_session *session);
@@ -687,8 +682,6 @@ struct reset_control *mpp_reset_control_get(struct mpp_dev *mpp,
 					    enum MPP_RESET_TYPE type,
 					    const char *name);
 
-u32 mpp_get_grf(struct mpp_grf_info *grf_info);
-bool mpp_grf_is_changed(struct mpp_grf_info *grf_info);
 int mpp_set_grf(struct mpp_grf_info *grf_info);
 
 int mpp_time_record(struct mpp_task *task);

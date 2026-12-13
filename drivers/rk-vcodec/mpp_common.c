@@ -1191,18 +1191,6 @@ VISIBLE_IF_KUNIT int mpp_check_cmd_v1(__u32 cmd)
 }
 EXPORT_SYMBOL_IF_KUNIT(mpp_check_cmd_v1);
 
-static inline int mpp_msg_is_last(struct mpp_request *req)
-{
-	int flag;
-
-	if (req->flags & MPP_FLAGS_MULTI_MSG)
-		flag = (req->flags & MPP_FLAGS_LAST_MSG) ? 1 : 0;
-	else
-		flag = 1;
-
-	return flag;
-}
-
 static __u32 mpp_get_cmd_butt(__u32 cmd)
 {
 	__u32 mask = 0;
@@ -2186,17 +2174,6 @@ void mpp_reg_show(struct mpp_dev *mpp, u32 offset)
 		offset >> 2, offset, mpp_read_relaxed(mpp, offset));
 }
 
-void mpp_reg_show_range(struct mpp_dev *mpp, u32 start, u32 end)
-{
-	u32 offset;
-
-	if (!mpp)
-		return;
-
-	for (offset = start; offset < end; offset += sizeof(u32))
-		mpp_reg_show(mpp, offset);
-}
-
 /* The device will do more probing work after this */
 int mpp_dev_probe(struct mpp_dev *mpp,
 		  struct platform_device *pdev)
@@ -2437,30 +2414,6 @@ irqreturn_t mpp_dev_irq(int irq, void *param)
 
 done:
 	return irq_ret;
-}
-
-u32 mpp_get_grf(struct mpp_grf_info *grf_info)
-{
-	u32 val = 0;
-
-	if (grf_info && grf_info->grf && grf_info->val)
-		regmap_read(grf_info->grf, grf_info->offset, &val);
-
-	return (val & MPP_GRF_VAL_MASK);
-}
-
-bool mpp_grf_is_changed(struct mpp_grf_info *grf_info)
-{
-	bool changed = false;
-
-	if (grf_info && grf_info->grf && grf_info->val) {
-		u32 grf_status = mpp_get_grf(grf_info);
-		u32 grf_val = grf_info->val & MPP_GRF_VAL_MASK;
-
-		changed = (grf_status == grf_val) ? false : true;
-	}
-
-	return changed;
 }
 
 int mpp_set_grf(struct mpp_grf_info *grf_info)
