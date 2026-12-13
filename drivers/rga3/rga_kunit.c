@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * KUnit tests for the multi-RGA driver (rga3): the request filter, and the rule that an
- * IOMMU-type core gets one base address per buffer.
+ * KUnit tests for the multi-RGA driver (rga3): the request filter, who may use physical
+ * addresses, and the rule that an IOMMU-type core gets one base address per buffer.
  *
  * Expected values are literals, not the driver's macros, so a changed macro fails here.
  */
@@ -85,7 +85,35 @@ static struct kunit_suite rga_mm_sgt_suite = {
 	.test_cases = rga_mm_sgt_cases,
 };
 
-kunit_test_suites(&rga_request_suite, &rga_mm_sgt_suite);
+static void rga_mm_phys_needs_rawio(struct kunit *test)
+{
+	struct rga_external_buffer buf = { .memory = 0x10000000, .type = RGA_PHYSICAL_ADDRESS };
+	struct rga_session *session = kunit_kzalloc(test, sizeof(*session), GFP_KERNEL);
+
+	KUNIT_ASSERT_NOT_NULL(test, session);
+	KUNIT_EXPECT_EQ(test, rga_mm_check_phys(&buf, NULL), -EPERM);
+	KUNIT_EXPECT_EQ(test, rga_mm_check_phys(&buf, session), -EPERM);
+	session->allow_phys = true;
+	KUNIT_EXPECT_EQ(test, rga_mm_check_phys(&buf, session), 0);
+
+	session->allow_phys = false;
+	buf.type = RGA_VIRTUAL_ADDRESS;
+	KUNIT_EXPECT_EQ(test, rga_mm_check_phys(&buf, session), 0);
+	buf.type = RGA_DMA_BUFFER_PTR;
+	KUNIT_EXPECT_EQ(test, rga_mm_check_phys(&buf, session), 0);
+}
+
+static struct kunit_case rga_mm_phys_cases[] = {
+	KUNIT_CASE(rga_mm_phys_needs_rawio),
+	{}
+};
+
+static struct kunit_suite rga_mm_phys_suite = {
+	.name = "rga_mm_phys",
+	.test_cases = rga_mm_phys_cases,
+};
+
+kunit_test_suites(&rga_request_suite, &rga_mm_sgt_suite, &rga_mm_phys_suite);
 
 MODULE_DESCRIPTION("KUnit tests for the Rockchip multi-RGA driver");
 MODULE_LICENSE("GPL");

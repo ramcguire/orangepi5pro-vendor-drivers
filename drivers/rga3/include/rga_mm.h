@@ -10,6 +10,7 @@
 #define __LINUX_RKRGA_MM_H_
 
 #include "rga_drv.h"
+#include "rga_common.h"
 
 enum rga_mm_flag {
 	/* It will identify whether the buffer is within 0 ~ 4G. */
@@ -74,6 +75,22 @@ int rga_mm_remove(struct rga_mm **session);
 static inline int rga_mm_check_sgt_single_base(const struct sg_table *sgt)
 {
 	return sgt->nents > 1 ? -EOPNOTSUPP : 0;
+}
+
+/*
+ * opi5: physical addresses need CAP_SYS_RAWIO, or a job reads and writes any memory.
+ * Called wherever userspace's buffers come in: importing one, and mapping a job's own.
+ */
+static inline int rga_mm_check_phys(const struct rga_external_buffer *external_buffer,
+				    const struct rga_session *session)
+{
+	if (external_buffer->type != RGA_PHYSICAL_ADDRESS ||
+	    (session && session->allow_phys))
+		return 0;
+
+	rga_err("physical address 0x%lx refused: needs CAP_SYS_RAWIO\n",
+		(unsigned long)external_buffer->memory);
+	return -EPERM;
 }
 
 #endif
