@@ -15,10 +15,6 @@
 
 #include "mpp_rkvdec2_link.h"
 
-#include "hack/mpp_rkvdec2_link_hack_rk3568.c"
-
-#define RKVDEC2_LINK_HACK_TASK_FLAG	(0xff)
-
 /* vdpu381 link hw info for rk3588 */
 struct rkvdec_link_info rkvdec_link_v2_hw_info = {
 	.tb_reg_num = 218,
@@ -70,7 +66,6 @@ struct rkvdec_link_info rkvdec_link_v2_hw_info = {
 	},
 	.tb_reg_int = 180,
 	.tb_reg_cycle = 195,
-	.hack_setup = 0,
 	.reg_status = {
 		.dec_num_mask = 0x3fffffff,
 		.err_flag_base = 0x010,
@@ -79,254 +74,6 @@ struct rkvdec_link_info rkvdec_link_v2_hw_info = {
 	.irq_base = 0x00,
 	.next_addr_base = 0x1c,
 	.err_mask = 0xf0,
-	.en_sw_iommu_zap = 1,
-};
-
-/* vdpu34x link hw info for rk356x */
-struct rkvdec_link_info rkvdec_link_rk356x_hw_info = {
-	.tb_reg_num = 202,
-	.tb_reg_next = 0,
-	.tb_reg_r = 1,
-	.tb_reg_second_en = 8,
-
-	.part_w_num = 6,
-	.part_r_num = 2,
-	.part_w[0] = {
-		.tb_reg_off = 4,
-		.reg_start = 8,
-		.reg_num = 20,
-	},
-	.part_w[1] = {
-		.tb_reg_off = 24,
-		.reg_start = 64,
-		.reg_num = 52,
-	},
-	.part_w[2] = {
-		.tb_reg_off = 76,
-		.reg_start = 128,
-		.reg_num = 16,
-	},
-	.part_w[3] = {
-		.tb_reg_off = 92,
-		.reg_start = 160,
-		.reg_num = 40,
-	},
-	.part_w[4] = {
-		.tb_reg_off = 132,
-		.reg_start = 224,
-		.reg_num = 16,
-	},
-	.part_w[5] = {
-		.tb_reg_off = 148,
-		.reg_start = 256,
-		.reg_num = 16,
-	},
-	.part_r[0] = {
-		.tb_reg_off = 164,
-		.reg_start = 224,
-		.reg_num = 10,
-	},
-	.part_r[1] = {
-		.tb_reg_off = 174,
-		.reg_start = 258,
-		.reg_num = 28,
-	},
-	.tb_reg_int = 164,
-	.tb_reg_cycle = 179,
-	.hack_setup = 1,
-	.reg_status = {
-		.dec_num_mask = 0x3fffffff,
-		.err_flag_base = 0x010,
-		.err_flag_bit = BIT(31),
-	},
-	.irq_base = 0x00,
-	.next_addr_base = 0x1c,
-	.err_mask = 0xf0,
-	.en_sw_iommu_zap = 1,
-};
-
-/* vdpu382 link hw info */
-struct rkvdec_link_info rkvdec_link_vdpu382_hw_info = {
-	.tb_reg_num = 222,
-	.tb_reg_next = 0,
-	.tb_reg_r = 1,
-	.tb_reg_second_en = 8,
-
-	.part_w_num = 6,
-	.part_r_num = 2,
-	.part_w[0] = {
-		.tb_reg_off = 4,
-		.reg_start = 8,
-		.reg_num = 28,
-	},
-	.part_w[1] = {
-		.tb_reg_off = 32,
-		.reg_start = 64,
-		.reg_num = 52,
-	},
-	.part_w[2] = {
-		.tb_reg_off = 84,
-		.reg_start = 128,
-		.reg_num = 16,
-	},
-	.part_w[3] = {
-		.tb_reg_off = 100,
-		.reg_start = 160,
-		.reg_num = 48,
-	},
-	.part_w[4] = {
-		.tb_reg_off = 148,
-		.reg_start = 224,
-		.reg_num = 16,
-	},
-	.part_w[5] = {
-		.tb_reg_off = 164,
-		.reg_start = 256,
-		.reg_num = 16,
-	},
-	.part_r[0] = {
-		.tb_reg_off = 180,
-		.reg_start = 224,
-		.reg_num = 12,
-	},
-	.part_r[1] = {
-		.tb_reg_off = 192,
-		.reg_start = 258,
-		.reg_num = 30,
-	},
-	.tb_reg_int = 180,
-	.hack_setup = 0,
-	.tb_reg_cycle = 197,
-	.reg_status = {
-		.dec_num_mask = 0x000fffff,
-		.err_flag_base = 0x024,
-		.err_flag_bit = BIT(8),
-	},
-	.irq_base = 0x00,
-	.next_addr_base = 0x1c,
-	.err_mask = 0xf0,
-	.en_sw_iommu_zap = 1,
-};
-
-/* vdpu383 link hw info */
-struct rkvdec_link_info rkvdec_link_vdpu383_hw_info = {
-	.tb_reg_num = 256,
-	.tb_reg_next = 0,
-	.tb_reg_r = 1,
-	.tb_reg_second_en = -1,
-	.tb_reg_debug = 2,
-	.tb_reg_seg0 = 3,
-	.tb_reg_seg1 = 4,
-	.tb_reg_seg2 = 5,
-
-	.part_w_num = 3,
-	.part_r_num = 2,
-	.part_w[0] = {
-		.tb_reg_off = 80,
-		.reg_start = 8,
-		.reg_num = 24,
-	},
-	.part_w[1] = {
-		.tb_reg_off = 104,
-		.reg_start = 64,
-		.reg_num = 44,
-	},
-	.part_w[2] = {
-		.tb_reg_off = 148,
-		.reg_start = 128,
-		.reg_num = 108,
-	},
-	.part_r[0] = {
-		.tb_reg_off = 16,
-		.reg_start = 15,
-		.reg_num = 1,
-	},
-	.part_r[1] = {
-		.tb_reg_off = 20,
-		.reg_start = 320,
-		.reg_num = 40,
-	},
-	.tb_reg_int = 16,
-	.tb_reg_cycle = 27,
-	.reg_status = {
-		.dec_num_mask = 0x3fffffff,
-		.err_flag_base = 0x04c,
-		.err_flag_bit = 0x3fe,
-	},
-	.next_addr_base = 0x20,
-	.ip_reset_base = 0x44,
-	.ip_reset_en = BIT(0),
-	.irq_base = 0x48,
-	.irq_mask = 0x30000,
-	.status_base = 0x4c,
-	.status_mask = 0x3ff0000,
-	.err_mask = 0x3fe,
-	.ip_reset_mask = 0x8000000,
-	.ip_time_base = 0x54,
-	.en_base = 0x40,
-	.ip_en_base = 0x58,
-	.ip_en_val = 0x01000000,
-	.en_sw_iommu_zap = 1,
-};
-
-/* vdpu384a link hw info */
-struct rkvdec_link_info rkvdec_link_vdpu384a_hw_info = {
-	.tb_reg_num = 256,
-	.tb_reg_next = 0,
-	.tb_reg_r = 1,
-	.tb_reg_second_en = -1,
-	.tb_reg_debug = 2,
-	.tb_reg_seg0 = 3,
-	.tb_reg_seg1 = 4,
-	.tb_reg_seg2 = 5,
-
-	.part_w_num = 3,
-	.part_r_num = 2,
-	.part_w[0] = {
-		.tb_reg_off = 80,
-		.reg_start = 8,
-		.reg_num = 24,
-	},
-	.part_w[1] = {
-		.tb_reg_off = 104,
-		.reg_start = 64,
-		.reg_num = 44,
-	},
-	.part_w[2] = {
-		.tb_reg_off = 148,
-		.reg_start = 128,
-		.reg_num = 108,
-	},
-	.part_r[0] = {
-		.tb_reg_off = 16,
-		.reg_start = 15,
-		.reg_num = 1,
-	},
-	.part_r[1] = {
-		.tb_reg_off = 20,
-		.reg_start = 256,
-		.reg_num = 40,
-	},
-	.tb_reg_int = 16,
-	.tb_reg_cycle = 27,
-	.reg_status = {
-		.dec_num_mask = 0x3fffffff,
-		.err_flag_base = 0x04c,
-		.err_flag_bit = 0x3fe,
-	},
-	.next_addr_base = 0x20,
-	.ip_reset_base = 0x44,
-	.ip_reset_en = BIT(0),
-	.irq_base = 0x48,
-	.irq_mask = 0x30000,
-	.status_base = 0x4c,
-	.status_mask = 0x3ff0000,
-	.err_mask = 0x3fe,
-	.ip_reset_mask = 0x8000000,
-	.ip_time_base = 0x54,
-	.en_base = 0x40,
-	.ip_en_base = 0x58,
-	.ip_en_val = 0x01000000,
 };
 
 static void rkvdec2_link_free_task(struct kref *ref);
@@ -335,121 +82,6 @@ static int rkvdec2_link_iommu_fault_handle(struct iommu_domain *iommu,
 					   struct device *iommu_dev,
 					   unsigned long iova,
 					   int status, void *arg);
-
-static void rkvdec_link_status_update(struct rkvdec_link_dev *dev)
-{
-	void __iomem *reg_base = dev->reg_base;
-	u32 error_ff0, error_ff1;
-	u32 enable_ff0, enable_ff1;
-	u32 loop_count = 10;
-	u32 val;
-	struct rkvdec_link_info *link_info = dev->info;
-	u32 dec_num_mask = link_info->reg_status.dec_num_mask;
-	u32 err_flag_base = link_info->reg_status.err_flag_base;
-	u32 err_flag_bit = link_info->reg_status.err_flag_bit;
-
-	error_ff1 = (readl(reg_base + err_flag_base) & err_flag_bit) ? 1 : 0;
-	enable_ff1 = readl(reg_base + RKVDEC_LINK_EN_BASE);
-
-	dev->irq_status = readl(reg_base + link_info->irq_base);
-	dev->iova_curr = readl(reg_base + RKVDEC_LINK_CFG_ADDR_BASE);
-	dev->link_mode = readl(reg_base + RKVDEC_LINK_MODE_BASE);
-	dev->total = readl(reg_base + RKVDEC_LINK_TOTAL_NUM_BASE);
-	dev->iova_next = readl(reg_base + link_info->next_addr_base);
-
-	do {
-		val = readl(reg_base + RKVDEC_LINK_DEC_NUM_BASE);
-		error_ff0 = (readl(reg_base + err_flag_base) & err_flag_bit) ? 1 : 0;
-		enable_ff0 = readl(reg_base + RKVDEC_LINK_EN_BASE);
-
-		if (error_ff0 == error_ff1 && enable_ff0 == enable_ff1)
-			break;
-
-		error_ff1 = error_ff0;
-		enable_ff1 = enable_ff0;
-	} while (--loop_count);
-
-	dev->error = error_ff0;
-	dev->decoded_status = val;
-	dev->decoded = val & dec_num_mask;
-	dev->enabled = enable_ff0;
-
-	if (!loop_count)
-		dev_info(dev->dev, "reach last 10 count\n");
-}
-
-static void rkvdec_link_node_dump(const char *func, struct rkvdec_link_dev *dev)
-{
-	u32 *table_base = (u32 *)dev->table->vaddr;
-	u32 reg_count = dev->link_reg_count;
-	u32 iova = (u32)dev->table->iova;
-	u32 *reg = NULL;
-	u32 i, j;
-
-	for (i = 0; i < dev->task_capacity; i++) {
-		reg = table_base + i * reg_count;
-
-		mpp_err("slot %d link config iova %08x:\n", i,
-			iova + i * dev->link_node_size);
-
-		for (j = 0; j < reg_count; j++) {
-			mpp_err("reg%03d 0x%08x\n", j, reg[j]);
-			udelay(100);
-		}
-	}
-}
-
-static void rkvdec_core_reg_dump(const char *func, struct rkvdec_link_dev *dev)
-{
-	struct mpp_dev *mpp = dev->mpp;
-	u32 s = mpp->var->hw_info->reg_start;
-	u32 e = mpp->var->hw_info->reg_end;
-	u32 i;
-
-	mpp_err("--- dump hardware register ---\n");
-
-	for (i = s; i <= e; i++) {
-		u32 reg = i * sizeof(u32);
-
-		mpp_err("reg[%03d]: %04x: 0x%08x\n",
-			i, reg, readl_relaxed(mpp->reg_base + reg));
-		udelay(100);
-	}
-}
-
-static void rkvdec_link_reg_dump(const char *func, struct rkvdec_link_dev *dev)
-{
-	mpp_err("dump link config status from %s\n", func);
-	mpp_err("reg 0 %08x - irq status\n", dev->irq_status);
-	mpp_err("reg 1 %08x - cfg addr\n", dev->iova_curr);
-	mpp_err("reg 2 %08x - link mode\n", dev->link_mode);
-	mpp_err("reg 4 %08x - decoded num\n", dev->decoded_status);
-	mpp_err("reg 5 %08x - total num\n", dev->total);
-	mpp_err("reg 6 %08x - link mode en\n", dev->enabled);
-	mpp_err("reg 6 %08x - next ltb addr\n", dev->iova_next);
-}
-
-static void rkvdec_link_counter(const char *func, struct rkvdec_link_dev *dev)
-{
-	mpp_err("dump link counter from %s\n", func);
-
-	mpp_err("task pending %d running %d\n",
-		atomic_read(&dev->task_pending), dev->task_running);
-}
-
-int rkvdec_link_dump(struct mpp_dev *mpp)
-{
-	struct rkvdec2_dev *dec = to_rkvdec2_dev(mpp);
-	struct rkvdec_link_dev *dev = dec->link_dec;
-
-	rkvdec_link_status_update(dev);
-	rkvdec_link_reg_dump(__func__, dev);
-	rkvdec_link_counter(__func__, dev);
-	rkvdec_core_reg_dump(__func__, dev);
-	rkvdec_link_node_dump(__func__, dev);
-
-	return 0;
-}
 
 static void rkvdec2_clear_cache(struct mpp_dev *mpp)
 {
@@ -478,7 +110,6 @@ static int rkvdec2_link_enqueue(struct rkvdec_link_dev *link_dec,
 	void __iomem *reg_base = link_dec->reg_base;
 	struct rkvdec2_task *task = to_rkvdec2_task(mpp_task);
 	struct mpp_dma_buffer *table = task->table;
-	struct rkvdec_link_info *link_info = link_dec->info;
 	u32 link_en = 0;
 	u32 frame_num = 1;
 	u32 link_mode;
@@ -505,16 +136,10 @@ static int rkvdec2_link_enqueue(struct rkvdec_link_dev *link_dec,
 	/* set link mode */
 	writel_relaxed(link_mode, reg_base + RKVDEC_LINK_MODE_BASE);
 
-	/* set ip func to def val */
-	if (link_info->ip_en_base)
-		writel_relaxed(link_info->ip_en_val, reg_base + link_info->ip_en_base);
-
 	/* start config before all registers are set */
 	wmb();
 
-	/* After rv1126b, hw can execute zap. */
-	if (link_info->en_sw_iommu_zap)
-		mpp_iommu_flush_tlb(link_dec->mpp->iommu_info);
+	mpp_iommu_flush_tlb(link_dec->mpp->iommu_info);
 	mpp_task_run_begin(mpp_task, timing_en, MPP_WORK_TIMEOUT_DELAY);
 
 	link_dec->task_running++;
@@ -609,16 +234,6 @@ static void *rkvdec2_link_prepare(struct mpp_dev *mpp,
 		memset(&tb_reg[off], 0, n * sizeof(u32));
 	}
 
-	/* set node registers */
-	if (info->tb_reg_debug > 0)
-		tb_reg[info->tb_reg_debug] = table->iova + info->part_r[0].tb_reg_off * sizeof(u32);
-	if (info->tb_reg_seg0 > 0)
-		tb_reg[info->tb_reg_seg0] = table->iova + info->part_w[0].tb_reg_off * sizeof(u32);
-	if (info->tb_reg_seg1 > 0)
-		tb_reg[info->tb_reg_seg1] = table->iova + info->part_w[1].tb_reg_off * sizeof(u32);
-	if (info->tb_reg_seg2 > 0)
-		tb_reg[info->tb_reg_seg2] = table->iova + info->part_w[2].tb_reg_off * sizeof(u32);
-
 	list_move_tail(&table->link, &link_dec->used_list);
 	task->table = table;
 	set_bit(TASK_STATE_PREPARE, &mpp_task->state);
@@ -694,29 +309,6 @@ static int rkvdec2_link_irq(struct mpp_dev *mpp)
 
 	mpp_debug(DEBUG_IRQ_STATUS | DEBUG_LINK_TABLE, "irq_status: %08x : %08x\n",
 		  irq_status, mpp->irq_status);
-
-	return 0;
-}
-
-int rkvdec_vdpu383_link_irq(struct mpp_dev *mpp)
-{
-	struct rkvdec2_dev *dec = to_rkvdec2_dev(mpp);
-	struct rkvdec_link_dev *link = dec->link_dec;
-	u32 irq_val;
-	u32 irq_bits = link->info->irq_mask >> 16;
-
-	/* read irq and status */
-	irq_val = readl_relaxed(link->reg_base + link->info->irq_base);
-	if (irq_val & irq_bits) {
-		link->irq_status = irq_val;
-		mpp->irq_status = readl_relaxed(link->reg_base + link->info->status_base);
-
-		/* clear irq and status */
-		writel_relaxed(0xffff0000, link->reg_base + link->info->irq_base);
-		writel_relaxed(0xffff0000, link->reg_base + link->info->status_base);
-	}
-	mpp_debug(DEBUG_IRQ_STATUS | DEBUG_LINK_TABLE, "irq_status: %08x : %08x\n",
-		  irq_val, mpp->irq_status);
 
 	return 0;
 }
@@ -855,9 +447,6 @@ int rkvdec2_link_init(struct platform_device *pdev, struct rkvdec2_dev *dec)
 		INIT_LIST_HEAD(&table[i].link);
 		list_add_tail(&table[i].link, &link_dec->unused_list);
 	}
-
-	if (dec->fix)
-		rkvdec2_link_hack_data_setup(dec->fix);
 
 	mpp->fault_handler = rkvdec2_link_iommu_fault_handle;
 
@@ -1117,20 +706,6 @@ static void rkvdec2_link_try_dequeue(struct mpp_dev *mpp)
 			break;
 
 		dequeue_cnt++;
-		/* check hack task only for rk356x*/
-		if (task->need_hack == RKVDEC2_LINK_HACK_TASK_FLAG) {
-			cancel_delayed_work_sync(&mpp_task->timeout_work);
-			list_move_tail(&task->table->link, &link_dec->unused_list);
-			list_del_init(&mpp_task->queue_link);
-			link_dec->task_running--;
-			link_dec->hack_task_running--;
-			kfree(task);
-			mpp_dbg_link("hack running %d irq_status %#08x timeout %d abort %d\n",
-				     link_dec->hack_task_running, irq_status,
-				     timeout_flag, abort_flag);
-			continue;
-		}
-
 		/*
 		 * if timeout/abort/force dequeue found, reset and stop hw first.
 		 */
@@ -1195,50 +770,10 @@ static int mpp_task_queue(struct mpp_dev *mpp, struct mpp_task *mpp_task)
 	struct rkvdec2_dev *dec = to_rkvdec2_dev(mpp);
 	struct rkvdec_link_dev *link_dec = dec->link_dec;
 	struct mpp_taskqueue *queue = mpp->queue;
-	struct rkvdec2_task *task = to_rkvdec2_task(mpp_task);
 
 	mpp_debug_enter();
 
 	rkvdec2_link_power_on(mpp);
-
-	/* hack for rk356x */
-	if (task->need_hack) {
-		u32 *tb_reg;
-		struct mpp_dma_buffer *table;
-		struct rkvdec2_task *hack_task;
-		struct rkvdec_link_info *info = link_dec->info;
-
-		/* need reserved 2 unused task for need hack task */
-		if (link_dec->task_running > (link_dec->task_capacity - 2))
-			return -EBUSY;
-
-		table = list_first_entry_or_null(&link_dec->unused_list,
-						 struct mpp_dma_buffer,
-						 link);
-		if (!table)
-			return -EBUSY;
-
-		hack_task = kzalloc(sizeof(*hack_task), GFP_KERNEL);
-
-		if (!hack_task)
-			return -ENOMEM;
-
-		mpp_task_init(mpp_task->session, &hack_task->mpp_task);
-		INIT_DELAYED_WORK(&hack_task->mpp_task.timeout_work,
-					rkvdec2_link_timeout_proc);
-
-		tb_reg = (u32 *)table->vaddr;
-		memset(tb_reg + info->part_r[0].tb_reg_off, 0, info->part_r[0].reg_num);
-		rkvdec2_3568_hack_fix_link(tb_reg + 4);
-		list_move_tail(&table->link, &link_dec->used_list);
-		hack_task->table = table;
-		hack_task->need_hack = RKVDEC2_LINK_HACK_TASK_FLAG;
-		rkvdec2_link_enqueue(link_dec, &hack_task->mpp_task);
-		mpp_taskqueue_pending_to_run(queue, &hack_task->mpp_task);
-		link_dec->hack_task_running++;
-		mpp_dbg_link("hack task send to hw, hack running %d\n",
-			     link_dec->hack_task_running);
-	}
 
 	/* process normal */
 	if (!rkvdec2_link_prepare(mpp, mpp_task))
@@ -1265,13 +800,8 @@ static int mpp_task_queue(struct mpp_dev *mpp, struct mpp_task *mpp_task)
 irqreturn_t rkvdec2_link_irq_proc(int irq, void *param)
 {
 	struct mpp_dev *mpp = param;
-	int ret;
 
-	if (mpp->dev_ops->link_irq)
-		ret = mpp->dev_ops->link_irq(mpp);
-	else
-		ret = rkvdec2_link_irq(mpp);
-	if (!ret)
+	if (!rkvdec2_link_irq(mpp))
 		rkvdec2_link_trigger_work(mpp);
 
 	return IRQ_HANDLED;
@@ -1319,7 +849,6 @@ int rkvdec2_link_process_task(struct mpp_session *session,
 {
 	struct mpp_task *task = NULL;
 	struct mpp_dev *mpp = session->mpp;
-	struct rkvdec_link_info *link_info = mpp->var->hw_info->link_info;
 	struct rkvdec2_dev *dec = to_rkvdec2_dev(mpp);
 	struct rkvdec_link_dev *link_dec = dec->link_dec;
 
@@ -1327,17 +856,6 @@ int rkvdec2_link_process_task(struct mpp_session *session,
 	if (!task) {
 		mpp_err("alloc_task failed.\n");
 		return -ENOMEM;
-	}
-
-	if (link_info->hack_setup) {
-		u32 fmt;
-		int reg_fmt;
-		struct rkvdec2_task *dec_task = NULL;
-
-		dec_task = to_rkvdec2_task(task);
-		reg_fmt = task->hw_info->reg_fmt;
-		fmt = RKVDEC_GET_FORMAT(dec_task->reg[reg_fmt]);
-		dec_task->need_hack = (fmt == RKVDEC_FMT_H264D);
 	}
 
 	kref_init(&task->ref);

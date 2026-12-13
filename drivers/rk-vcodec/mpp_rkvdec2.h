@@ -38,7 +38,6 @@
 /* The maximum registers number of all the version */
 #define RKVDEC_REG_NUM			360
 
-#define REVDEC_GET_PROD_NUM(x)		(((x) >> 16) & 0xffff)
 #define RKVDEC_GET_FORMAT(x)		((x) & 0x3ff)
 
 #define RKVDEC_REG_START_EN_BASE       0x28
@@ -137,7 +136,6 @@ struct rkvdec2_task {
 
 	/* task index for link table rnunning list */
 	int slot_idx;
-	u32 need_hack;
 
 	/* link table DMA buffer */
 	struct mpp_dma_buffer *table;
@@ -188,7 +186,6 @@ struct rkvdec2_dev {
 
 	/* for link mode */
 	struct rkvdec_link_dev *link_dec;
-	struct mpp_dma_buffer *fix;
 
 	/* for ccu link mode */
 	struct rkvdec2_ccu *ccu;

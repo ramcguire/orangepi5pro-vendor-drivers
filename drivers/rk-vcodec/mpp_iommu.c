@@ -279,57 +279,6 @@ fail:
 	return ERR_PTR(ret);
 }
 
-int mpp_dma_unmap_kernel(struct mpp_dma_session *dma,
-			 struct mpp_dma_buffer *buffer)
-{
-	struct iosys_map map = IOSYS_MAP_INIT_VADDR(buffer->vaddr);
-	struct dma_buf *dmabuf = buffer->dmabuf;
-
-	if (IS_ERR_OR_NULL(map.vaddr) ||
-	    IS_ERR_OR_NULL(dmabuf))
-		return -EINVAL;
-
-	dma_buf_vunmap(dmabuf, &map);
-	buffer->vaddr = NULL;
-
-	dma_buf_end_cpu_access(dmabuf, DMA_FROM_DEVICE);
-
-	return 0;
-}
-
-int mpp_dma_map_kernel(struct mpp_dma_session *dma,
-		       struct mpp_dma_buffer *buffer)
-{
-	int ret;
-	struct iosys_map map;
-	struct dma_buf *dmabuf = buffer->dmabuf;
-
-	if (IS_ERR_OR_NULL(dmabuf))
-		return -EINVAL;
-
-	ret = dma_buf_begin_cpu_access(dmabuf, DMA_FROM_DEVICE);
-	if (ret) {
-		dev_dbg(dma->dev, "can't access the dma buffer\n");
-		goto failed_access;
-	}
-
-	ret = dma_buf_vmap(dmabuf, &map);
-	if (ret) {
-		dev_dbg(dma->dev, "can't vmap the dma buffer\n");
-		goto failed_vmap;
-	}
-
-	buffer->vaddr = map.vaddr;
-
-	return 0;
-
-failed_vmap:
-	dma_buf_end_cpu_access(dmabuf, DMA_FROM_DEVICE);
-failed_access:
-
-	return ret;
-}
-
 int mpp_dma_session_destroy(struct mpp_dma_session *dma)
 {
 	struct mpp_dma_buffer *n, *buffer = NULL;
