@@ -18,14 +18,4 @@ static inline bool rockchip_iommu_is_enabled(struct device *dev)
 	return false;
 }
 
-static inline void rockchip_iommu_disable(struct device *dev)
-{
-	/* no-op for mainline IOMMU */
-}
-
-static inline void rockchip_iommu_enable(struct device *dev)
-{
-	/* no-op for mainline IOMMU */
-}
-
 #endif /* __SOC_ROCKCHIP_IOMMU_H */

@@ -9,20 +9,6 @@
 
 #include "rknpu_reset.h"
 
-static inline struct reset_control *rknpu_reset_control_get(struct device *dev,
-							    const char *name)
-{
-	struct reset_control *rst = NULL;
-
-	rst = devm_reset_control_get(dev, name);
-	if (IS_ERR(rst))
-		LOG_DEV_ERROR(dev,
-			      "failed to get rknpu reset control: %s, %ld\n",
-			      name, PTR_ERR(rst));
-
-	return rst;
-}
-
 int rknpu_reset_get(struct rknpu_device *rknpu_dev)
 {
 	int i = 0;
@@ -53,8 +39,6 @@ int rknpu_reset_get(struct rknpu_device *rknpu_dev)
 	rknpu_dev->num_srsts = num_srsts;
 
 	return num_srsts;
-
-	return 0;
 }
 
 static int rknpu_reset_assert(struct reset_control *rst)
