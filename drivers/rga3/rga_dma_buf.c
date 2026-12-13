@@ -47,23 +47,14 @@ int rga_dma_memory_check(struct rga_dma_buffer *rga_dma_buffer, struct rga_img_i
 {
 	int ret = 0;
 	void *vaddr;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
 	struct iosys_map map;
-#endif
 	struct dma_buf *dma_buf;
 
 	dma_buf = rga_dma_buffer->dma_buf;
 
 	if (!IS_ERR_OR_NULL(dma_buf)) {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0)
 		ret = dma_buf_vmap_unlocked(dma_buf, &map);
 		vaddr = ret ? NULL : map.vaddr;
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
-		ret = dma_buf_vmap(dma_buf, &map);
-		vaddr = ret ? NULL : map.vaddr;
-#else
-		vaddr = dma_buf_vmap(dma_buf);
-#endif
 		if (vaddr) {
 			ret = rga_virtual_memory_check(vaddr, img->vir_w,
 				img->vir_h, img->format, img->yrgb_addr);
@@ -71,13 +62,7 @@ int rga_dma_memory_check(struct rga_dma_buffer *rga_dma_buffer, struct rga_img_i
 			rga_err("can't vmap the dma buffer!\n");
 			return -EINVAL;
 		}
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0)
 		dma_buf_vunmap_unlocked(dma_buf, &map);
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
-		dma_buf_vunmap(dma_buf, &map);
-#else
-		dma_buf_vunmap(dma_buf, vaddr);
-#endif
 	}
 
 	return ret;
@@ -140,11 +125,7 @@ int rga_dma_map_buf(struct dma_buf *dma_buf, struct rga_dma_buffer *rga_dma_buff
 		goto err_get_attach;
 	}
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0)
 	sgt = dma_buf_map_attachment_unlocked(attach, dir);
-#else
-	sgt = dma_buf_map_attachment(attach, dir);
-#endif
 	if (IS_ERR(sgt)) {
 		ret = PTR_ERR(sgt);
 		rga_err("Failed to map attachment, ret[%d]\n", ret);
@@ -196,11 +177,7 @@ int rga_dma_map_fd(int fd, struct rga_dma_buffer *rga_dma_buffer,
 		goto err_get_attach;
 	}
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0)
 	sgt = dma_buf_map_attachment_unlocked(attach, dir);
-#else
-	sgt = dma_buf_map_attachment(attach, dir);
-#endif
 	if (IS_ERR(sgt)) {
 		ret = PTR_ERR(sgt);
 		rga_err("Failed to map attachment, ret[%d]\n", ret);
@@ -232,15 +209,9 @@ err_get_attach:
 void rga_dma_unmap_buf(struct rga_dma_buffer *rga_dma_buffer)
 {
 	if (rga_dma_buffer->attach && rga_dma_buffer->sgt)
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0)
 		dma_buf_unmap_attachment_unlocked(rga_dma_buffer->attach,
 						  rga_dma_buffer->sgt,
 						  rga_dma_buffer->dir);
-#else
-		dma_buf_unmap_attachment(rga_dma_buffer->attach,
-					 rga_dma_buffer->sgt,
-					 rga_dma_buffer->dir);
-#endif
 
 	if (rga_dma_buffer->attach) {
 		dma_buf_detach(rga_dma_buffer->dma_buf, rga_dma_buffer->attach);
@@ -316,31 +287,6 @@ struct rga_dma_buf_pool *rga_dma_buf_pool_init(struct rga_scheduler_t *scheduler
 		return ERR_PTR(-ENOMEM);
 	}
 
-#ifdef CONFIG_ROCKCHIP_RGA_GENPOOL
-	block_size = ALIGN(block_size, scheduler->data->byte_stride_align);
-
-	pool->dma_buf = rga_dma_alloc_coherent(scheduler,
-					       block_size * CONFIG_ROCKCHIP_RGA_CMD_BUF_COUNT);
-	if (pool->dma_buf == NULL) {
-		rga_err("Failed to allocate coherent memory for dma_buf_pool.\n");
-		ret = -ENOMEM;
-		goto err_free_pool;
-	}
-
-	pool->pool = gen_pool_create(ilog2(block_size), -1);
-	if (!pool->pool) {
-		rga_err("Failed to create memory pool.\n");
-		ret = -ENOMEM;
-		goto err_free_dma_buf;
-	}
-
-	ret = gen_pool_add_virt(pool->pool, (unsigned long)pool->dma_buf->vaddr,
-				pool->dma_buf->dma_addr, pool->dma_buf->size, -1);
-	if (ret < 0) {
-		rga_err("Failed to add memory to gen_pool.\n");
-		goto err_destroy_pool;
-	}
-#else
 	pool->pool = dma_pool_create("rga_cmd_buf_pool",
 				     scheduler->iommu_info ? scheduler->iommu_info->default_dev :
 							     scheduler->dev,
@@ -350,22 +296,11 @@ struct rga_dma_buf_pool *rga_dma_buf_pool_init(struct rga_scheduler_t *scheduler
 		ret = -ENOMEM;
 		goto err_free_pool;
 	}
-#endif
 
 	pool->scheduler = scheduler;
 	pool->block_size = block_size;
 
 	return pool;
-
-#ifdef CONFIG_ROCKCHIP_RGA_GENPOOL
-err_destroy_pool:
-	gen_pool_destroy(pool->pool);
-	pool->pool = NULL;
-
-err_free_dma_buf:
-	rga_dma_free(pool->dma_buf);
-	pool->dma_buf = NULL;
-#endif
 
 err_free_pool:
 	kfree(pool);
@@ -379,11 +314,7 @@ void rga_dma_buf_pool_destroy(struct rga_dma_buf_pool *pool)
 		return;
 
 	if (pool->pool) {
-#ifdef CONFIG_ROCKCHIP_RGA_GENPOOL
-		gen_pool_destroy(pool->pool);
-#else
 		dma_pool_destroy(pool->pool);
-#endif
 		pool->pool = NULL;
 	}
 
@@ -410,11 +341,7 @@ struct rga_dma_buffer *rga_dma_buf_pool_alloc(struct rga_dma_buf_pool *pool)
 		return NULL;
 	}
 
-#ifdef CONFIG_ROCKCHIP_RGA_GENPOOL
-	buffer->vaddr = gen_pool_dma_zalloc(pool->pool, pool->block_size, &buffer->dma_addr);
-#else
 	buffer->vaddr = dma_pool_zalloc(pool->pool, GFP_KERNEL, &buffer->dma_addr);
-#endif
 	if (!buffer->vaddr) {
 		rga_err("Failed to allocate memory from gen_pool.\n");
 		kfree(buffer);
@@ -436,11 +363,7 @@ int rga_dma_buf_pool_free(struct rga_dma_buf_pool *pool, struct rga_dma_buffer *
 		return -EINVAL;
 	}
 
-#ifdef CONFIG_ROCKCHIP_RGA_GENPOOL
-	gen_pool_free(pool->pool, (unsigned long)buffer->vaddr, buffer->size);
-#else
 	dma_pool_free(pool->pool, buffer->vaddr, buffer->dma_addr);
-#endif
 	buffer->vaddr = NULL;
 	buffer->dma_addr = 0;
 	buffer->iova = 0;

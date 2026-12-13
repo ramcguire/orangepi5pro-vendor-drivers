@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: (GPL-2.0+ OR MIT)
-# The driver's config values are -D flags, set only here.
-ccflags-y += -DCONFIG_ROCKCHIP_MPP_SERVICE_MODULE=1
-# On: MPP only queries command support if /proc/mpp_service/supports-cmd exists.
-ccflags-y += -DCONFIG_ROCKCHIP_MPP_PROC_FS=1
-ccflags-y += -DCONFIG_ROCKCHIP_MPP_RKVDEC2=1
-ccflags-y += -DCONFIG_ROCKCHIP_MPP_RKVENC2=1
 ccflags-y += -I$(src)/include
 # The vendor commit, which userspace reads as the driver's version.
 ccflags-y += -DMPP_VERSION=\"b4ef083dc0c3608e744deabb43dc6b781aadbe6e\"
