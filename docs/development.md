@@ -17,7 +17,7 @@ With Docker and [mise](https://mise.jdx.dev), on any OS (`mise tasks`):
 - `kunit`: the test kernel, the drivers against it, and their KUnit suites in QEMU; results in `out/kunit/`.
 - `uboot`: Armbian's U-Boot with our patches, in Armbian's builder image, into `out/`. Arguments after `--` go to `compile.sh`.
 - `board-test`: installs the package on the board over ssh, reloads the modules, and tests the NPU, codecs, RGA and bad requests, with the command to roll back. `OPI5_SSH` is the ssh command (default `ssh root@orangepi5pro.lan`; set your own in `mise.local.toml`). `-- --no-install` tests what's installed, for after a reboot.
-- `abuse-tests` (static arm64), `vendor-log`, `lint`, `shell`, `clean`.
+- `vendor-log`, `lint`, `shell`, `clean`.
 
 **CI.** `check.yml` runs on every push and every third day: lint; `kunit`; the U-Boot build; and `dkms-check` against Armbian's newest `current` and `edge` on apt and `current` on beta.armbian.com, where kernels land first. `current` on apt must pass; `edge`, and beta outside the schedule, only warn. A scheduled failure opens an issue, closed by the next pass. To release, push a tag `vX.Y.Z` on `main`: `build.yml` builds both packages and publishes them, with notes GitHub writes from the merged pull requests. Commits follow [Conventional Commits](https://www.conventionalcommits.org), checked by hk (`hk install` sets up the local hooks).
 

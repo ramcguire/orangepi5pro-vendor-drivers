@@ -68,14 +68,6 @@ run = "{{vars.armbian}} {{vars.builder}} tests/kunit/kunit.sh /work/test-kernel"
 description = "List Rockchip's MPP and RGA commits since the last review (tools/vendor-log.sh)"
 run = "{{vars.docker}} {{vars.builder}} tools/vendor-log.sh"
 
-[tasks.abuse-tests]
-description = "Build the abuse tests (tests/abuse/) as static arm64 binaries into out/tests/"
-# Skipped while out/tests/ is newer than the sources, so no container starts.
-sources = ["tests/abuse/*"]
-outputs = ["out/tests/*"]
-# The chown: make runs as root in the container.
-run = "{{vars.armbian}} {{vars.builder}} -c \"make -C tests/abuse && chown -R --reference=. out/tests\""
-
 [tasks.board-test]
 description = "Build the package, install it on the board and test it there (tests/board/board-test.sh); `-- --no-install` tests what's installed. OPI5_SSH is the ssh command, for root@ the board"
 run = [
