@@ -88,7 +88,7 @@ landings() {
 	return "$bad"
 }
 
-repo=${ARMBIAN_APT:-https://apt.armbian.com} suite=${ARMBIAN_SUITE:-trixie}
+repo=${ARMBIAN_APT:-https://apt.armbian.com}
 check=$out/dkms-check status=0
 declare -a specs=("$@") pkgs=() kernels=() dtbs=()
 [[ ${#specs[@]} -gt 0 ]] || specs=(linux-headers-current-rockchip64)
@@ -105,7 +105,7 @@ curl -fsSL --retry 5 --retry-all-errors -o /etc/apt/keyrings/armbian.asc https:/
 cat > /etc/apt/sources.list.d/armbian.sources << EOF
 Types: deb
 URIs: $repo
-Suites: $suite
+Suites: trixie
 Components: main
 Signed-By: /etc/apt/keyrings/armbian.asc
 EOF

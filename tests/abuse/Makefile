@@ -1,8 +1,5 @@
-# Build the abuse tests as static arm64 binaries into $(OUT_DIR)/tests (default out/tests),
-# to copy to the board and run there as root. Each file's header says what it needs.
-#
-#   make -C tests/abuse           # cross-compiles; `mise run abuse-tests` runs it in the builder image
-#   make -C tests/abuse CC=gcc    # on the board
+# The abuse tests as static arm64 binaries in $(OUT_DIR)/tests (default out/tests), to run on
+# the board as root. Each file's header says what it needs. CC=gcc builds them on the board.
 
 CC = aarch64-linux-gnu-gcc
 CFLAGS = -O2 -Wall -Wextra -Werror
@@ -20,7 +17,4 @@ $(out)/%: %.c | $(out)
 $(out):
 	mkdir -p $@
 
-clean:
-	rm -f $(bins)
-
-.PHONY: all clean
+.PHONY: all

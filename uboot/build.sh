@@ -17,28 +17,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/../tools/lib.sh"
 armbian=${ARMBIAN_DIR:-$here/work/armbian}
 deb=linux-u-boot-orangepi5pro-current
 
-# Logs to out/, where they outlive the container: ours, and Armbian's logs and summaries.
-mkdir -p "$out"
-rm -f "$out/build.log" "$out/build-armbian.log" "$out/build-summary.md"
-exec > >(tee "$out/build.log") 2>&1
-tee_pid=$!
-touch "$tmp/stamp"
-finish() {
-	local f
-	for f in "$armbian"/output/logs/*; do
-		[[ -f $f && $f -nt $tmp/stamp ]] || continue
-		case $f in
-		*/log-*.log) cat "$f" >> "$out/build-armbian.log" ;;
-		*/summary-*.md) cat "$f" >> "$out/build-summary.md" ;;
-		esac
-	done
-	rm -rf "$tmp"
-	give_back "$out"
-	exec >&- 2>&-
-	wait "$tee_pid" || true
-}
-trap finish EXIT
-
 # armbian/build at the pinned commit, keeping local changes.
 if [[ ! -d $armbian/.git ]]; then
 	# Armbian's cache/ may be there already.
@@ -63,8 +41,10 @@ rm -f "$built/$deb"_*.deb
 
 (cd "$armbian" && ./compile.sh opi5 uboot "$@")
 
+mkdir -p "$out"
 rm -f "$out"/linux-u-boot-*.deb
 found=("$built/$deb"_*.deb)
 [[ ${#found[@]} -eq 1 && -f ${found[0]} ]] || die "expected one $deb package in $built, found ${#found[@]}"
 cp "${found[0]}" "$out/"
+give_back "$out"
 echo "${found[0]##*/} in $out"
