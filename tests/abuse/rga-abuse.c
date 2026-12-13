@@ -10,6 +10,7 @@
 #include <linux/dma-heap.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -80,6 +81,7 @@ int main(void)
 	struct external_buffer in_a = { .type = DMA_BUFFER, .memory_parm = { .size = 640 * 480 * 4 } };
 	struct external_buffer in_b;
 	uint32_t id = 0, other;
+	int no_hw = !!getenv("OPI5_NO_HW"); /* skip phys (needs real memory) and the slab-leak loop */
 
 	if (a < 0 || b < 0 || heap < 0 || ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &alloc) < 0) {
 		perror("setup");
@@ -88,7 +90,10 @@ int main(void)
 	in_a.memory = alloc.fd;
 	in_b = in_a;
 
-	expect("1 import a physical address without CAP_SYS_RAWIO", buffer_op(a, IMPORT_BUFFER, &phys), 0);
+	/* A physical address maps real RAM, so the mapping, not the CAP_SYS_RAWIO check, is what
+	 * QEMU can't satisfy; rga_mm_phys (KUnit) covers the check. */
+	if (!no_hw)
+		expect("1 import a physical address without CAP_SYS_RAWIO", buffer_op(a, IMPORT_BUFFER, &phys), 0);
 
 	expect("import a dma-buf in client A", buffer_op(a, IMPORT_BUFFER, &in_a), 1);
 	expect("import the same dma-buf in client B", buffer_op(b, IMPORT_BUFFER, &in_b), 1);
@@ -129,22 +134,25 @@ int main(void)
 	       buffer_op(a, RELEASE_BUFFER, &in_a), 0);
 
 	/* Configured 100000 times: each config leaked the last task list, a slab object, so tens
-	 * of MB in all. The configs aren't submitted, so the task can be zeros. */
-	static uint8_t task[TASK_BYTES];
-	struct user_request config = { .task_ptr = (uintptr_t)task, .task_num = 1,
-				       .sync_mode = BLIT_SYNC };
-	long before, grown;
-	int i;
+	 * of MB in all. The configs aren't submitted, so the task can be zeros. A slab measurement
+	 * over many iterations: skip it when there's no hardware (KASAN makes it slow and noisy). */
+	if (!no_hw) {
+		static uint8_t task[TASK_BYTES];
+		struct user_request config = { .task_ptr = (uintptr_t)task, .task_num = 1,
+					       .sync_mode = BLIT_SYNC };
+		long before, grown;
+		int i;
 
-	expect("create a request in A", ioctl(a, REQUEST_CREATE, &config.id), 1);
-	before = slab_kb();
-	for (i = 0, ret = 0; i < 100000 && ret >= 0; i++)
-		ret = ioctl(a, REQUEST_CONFIG, &config);
-	expect("7 configure it 100000 times", ret, 1);
-	grown = slab_kb() - before;
-	printf("     unreclaimable slab grew %ld kB\n", grown);
-	expect("  ...without leaking the task lists (under 8 MB)", grown < 8192 ? 0 : -1, 1);
-	expect("  A cancels it", ioctl(a, REQUEST_CANCEL, &config.id), 1);
+		expect("create a request in A", ioctl(a, REQUEST_CREATE, &config.id), 1);
+		before = slab_kb();
+		for (i = 0, ret = 0; i < 100000 && ret >= 0; i++)
+			ret = ioctl(a, REQUEST_CONFIG, &config);
+		expect("7 configure it 100000 times", ret, 1);
+		grown = slab_kb() - before;
+		printf("     unreclaimable slab grew %ld kB\n", grown);
+		expect("  ...without leaking the task lists (under 8 MB)", grown < 8192 ? 0 : -1, 1);
+		expect("  A cancels it", ioctl(a, REQUEST_CANCEL, &config.id), 1);
+	}
 
 	close(alloc.fd);
 	close(heap);

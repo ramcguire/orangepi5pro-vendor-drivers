@@ -26,7 +26,8 @@ jobs:
 
       - run: mise run lint
 
-  # The drivers' KUnit tests and the kernel's debug checks on the test kernel.
+  # The drivers' KUnit tests and the kernel's debug checks on the test kernel, then the abuse
+  # tests against a faked RK3588 in QEMU (tests/hw), which reuses that kernel and its ccache.
   kunit:
     runs-on: ubuntu-26.04
     env:
@@ -43,11 +44,14 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/test-kernel/ccache
-          key: kunit-${{ hashFiles('tests/kunit/**', 'drivers/**', 'dkms/**') }}
+          key: kunit-${{ hashFiles('tests/kernel.sh', 'tests/kunit/**', 'tests/hw/**', 'tests/abuse/**', 'drivers/**', 'dkms/**') }}
           restore-keys: kunit-
 
       - name: KUnit
         run: mise run kunit
+
+      - name: Hardware probe
+        run: mise run hw
 
       # Only main saves: a pull request's caches are its own, and would only crowd out
       # main's under the repository's limit.

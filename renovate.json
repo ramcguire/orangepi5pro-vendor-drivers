@@ -9,7 +9,7 @@
     {
       "description": "A `# renovate:` line, then NAME=value, then an optional NAME_COMMIT=<sha> digest line",
       "customType": "regex",
-      "managerFilePatterns": ["/^uboot/build\\.sh$/", "/^tests/kunit/kunit\\.sh$/"],
+      "managerFilePatterns": ["/^uboot/build\\.sh$/", "/^tests/kernel\\.sh$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: packageName=(?<packageName>\\S+))?\\n[^\\n=]*=(?:tag:)?(?<currentValue>\\S+)(?:\\n[A-Z_]+_COMMIT=(?<currentDigest>[0-9a-f]{40}))?"
       ]

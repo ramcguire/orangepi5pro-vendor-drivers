@@ -10,6 +10,7 @@
 #include <linux/ioctl.h>
 #include <linux/types.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <sys/ioctl.h>
@@ -109,6 +110,7 @@ int main(void)
 	__u64 obj;
 	pid_t pid;
 	int status, core;
+	int no_hw = !!getenv("OPI5_NO_HW"); /* skip cases that need real cores (QEMU) */
 
 	if (npu < 0 || other < 0) {
 		perror("/dev/rknpu");
@@ -185,6 +187,9 @@ int main(void)
 	submit.flags = JOB_PC | JOB_NONBLOCK;
 	expect("21 SUBMIT non-blocking (raced its timeout)", ioctl(npu, SUBMIT, &submit), EINVAL);
 	close(buf_fd);
+
+	if (no_hw) /* cases 22-31 submit real jobs: they need the NPU cores */
+		goto hw_done;
 
 	/* Task 0 fetches its register commands from an unmapped address: the IOMMU fault fails the
 	 * job, not the timeout. Task 1 fetches zeros from this buffer and never raises its interrupt.
@@ -279,6 +284,7 @@ int main(void)
 	submit.timeout = 2000;
 	timed(npu, &submit, "31 SUBMIT on core 0 after them", EFAULT, 0, 1000);
 	close(buf_fd);
+hw_done:
 	close(other);
 	close(npu);
 	printf("%d failures\n", failures);
