@@ -1839,8 +1839,7 @@ static void rga_mm_put_channel_external_buffer(struct rga_job_buffer *job_buffer
 
 static int rga_mm_get_channel_external_buffer(int mmu_flag,
 					      struct rga_img_info_t *img_info,
-					      struct rga_job_buffer *job_buffer,
-					      bool allow_phys)
+					      struct rga_job_buffer *job_buffer)
 {
 	struct dma_buf *dma_buf = NULL;
 	struct rga_external_buffer *external_buffer = NULL;
@@ -1867,12 +1866,6 @@ static int rga_mm_get_channel_external_buffer(int mmu_flag,
 		external_buffer->memory = (uint64_t)img_info->uv_addr;
 		external_buffer->type = RGA_VIRTUAL_ADDRESS;
 	} else if (img_info->uv_addr) {
-		if (!allow_phys) {
-			rga_err("physical address 0x%lx refused: needs CAP_SYS_RAWIO\n",
-				(unsigned long)img_info->uv_addr);
-			kfree(external_buffer);
-			return -EPERM;
-		}
 		external_buffer->memory = (uint64_t)img_info->uv_addr;
 		external_buffer->type = RGA_PHYSICAL_ADDRESS;
 	} else {
@@ -1905,7 +1898,6 @@ static int rga_mm_get_external_buffer(struct rga_job *job)
 {
 	int ret = -EINVAL;
 	int mmu_flag;
-	bool allow_phys = job->session && job->session->allow_phys;
 
 	struct rga_img_info_t *src0 = NULL;
 	struct rga_img_info_t *src1 = NULL;
@@ -1925,8 +1917,7 @@ static int rga_mm_get_external_buffer(struct rga_job *job)
 
 	if (likely(src0)) {
 		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 8) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, src0, &job->src_buffer,
-							  allow_phys);
+		ret = rga_mm_get_channel_external_buffer(mmu_flag, src0, &job->src_buffer);
 		if (ret < 0) {
 			rga_job_err(job, "Cannot get src0 channel buffer!\n");
 			return ret;
@@ -1935,8 +1926,7 @@ static int rga_mm_get_external_buffer(struct rga_job *job)
 
 	if (likely(dst)) {
 		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 10) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, dst, &job->dst_buffer,
-							  allow_phys);
+		ret = rga_mm_get_channel_external_buffer(mmu_flag, dst, &job->dst_buffer);
 		if (ret < 0) {
 			rga_job_err(job, "Cannot get dst channel buffer!\n");
 			goto error_put_buffer;
@@ -1945,8 +1935,7 @@ static int rga_mm_get_external_buffer(struct rga_job *job)
 
 	if (src1) {
 		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 9) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, src1, &job->src1_buffer,
-							  allow_phys);
+		ret = rga_mm_get_channel_external_buffer(mmu_flag, src1, &job->src1_buffer);
 		if (ret < 0) {
 			rga_job_err(job, "Cannot get src1 channel buffer!\n");
 			goto error_put_buffer;
@@ -1955,8 +1944,7 @@ static int rga_mm_get_external_buffer(struct rga_job *job)
 
 	if (els) {
 		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 11) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, els, &job->els_buffer,
-							  allow_phys);
+		ret = rga_mm_get_channel_external_buffer(mmu_flag, els, &job->els_buffer);
 		if (ret < 0) {
 			rga_job_err(job, "Cannot get els channel buffer!\n");
 			goto error_put_buffer;
@@ -1996,6 +1984,10 @@ static int rga_mm_map_channel_job_buffer(struct rga_job *job,
 {
 	int ret;
 	struct rga_internal_buffer *buffer = NULL;
+
+	ret = rga_mm_check_phys(job_buffer->ex_addr, job->session);
+	if (ret < 0)
+		return ret;
 
 	buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
 	if (buffer == NULL) {
@@ -2409,12 +2401,9 @@ int rga_mm_import_buffer(struct rga_external_buffer *external_buffer,
 		return -EFAULT;
 	}
 
-	if (external_buffer->type == RGA_PHYSICAL_ADDRESS &&
-	    !(session && session->allow_phys)) {
-		rga_err("physical address 0x%lx refused: needs CAP_SYS_RAWIO\n",
-			(unsigned long)external_buffer->memory);
-		return -EPERM;
-	}
+	ret = rga_mm_check_phys(external_buffer, session);
+	if (ret < 0)
+		return ret;
 
 	mutex_lock(&mm->lock);
 
