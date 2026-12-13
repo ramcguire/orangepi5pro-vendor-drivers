@@ -111,8 +111,15 @@ npu_idle() {
 av() { timeout -k 5 120 "$ffmpeg" -nostdin -v error "$@" < /dev/null; }
 hw=(-hwaccel rkmpp -hwaccel_output_format drm_prime)
 scale=scale_rkrga=w=1280:h=720:format=nv12
+up=scale_rkrga=w=1920:h=1080:format=nv12
+down=scale_rkrga=w=640:h=360:format=nv12
 transcode() { av "${hw[@]}" -i "$media/a.mp4" -vf $scale -c:v hevc_rkmpp -b:v 4M -y "$1"; }
 scaled_md5() { av "${hw[@]}" -i "$media/a.mp4" -vf "$scale,hwdownload,format=nv12" -f md5 -; }
+# The average PSNR, in dB, of an ffmpeg command with the psnr filter; its output goes to stderr.
+psnr() {
+	timeout 300 "$ffmpeg" -nostdin -hide_banner "$@" -f null - < /dev/null 2>&1 | tee -a /dev/stderr |
+		sed -n 's/.*PSNR.* average:\([0-9.]*\).*/\1/p'
+}
 
 codecs() {
 	local psnr n pids=() ok=1 first md5
@@ -122,9 +129,8 @@ codecs() {
 			transcode "$media/b.mp4"
 	} 2> log/codecs.log || { fail "H.264 encode, decode, RGA scale, HEVC encode: see log/codecs.log"; return; }
 	# Decoded and scaled in software, for comparison.
-	psnr=$(timeout 300 "$ffmpeg" -nostdin -hide_banner -i "$media/a.mp4" -i "$media/b.mp4" \
-		-lavfi '[0:v]scale=1280:720[r];[1:v][r]psnr' -f null - < /dev/null 2>&1 |
-		tee -a log/codecs.log | sed -n 's/.*PSNR.* average:\([0-9.]*\).*/\1/p')
+	psnr=$(psnr -i "$media/a.mp4" -i "$media/b.mp4" \
+		-lavfi '[0:v]scale=1280:720[r];[1:v][r]psnr' 2>> log/codecs.log)
 	if awk -v p="${psnr:-0}" 'BEGIN { exit !(p >= 30) }'; then
 		pass "H.264 encode, decode, RGA scale, HEVC encode: $psnr dB"
 	else
@@ -139,6 +145,36 @@ codecs() {
 		[[ -n $first && $md5 == "$first" ]] || ok=
 	done
 	if [[ -n $ok ]]; then pass "3 decodes and scales at once, identical"; else fail "3 decodes and scales at once differ or failed: see log/codecs.log"; fi
+}
+
+# One frame scaled up and down 300 times, up right after down: each output is always the same,
+# and right. Flicker differs between frames, and RGA3 can keep state from one to the next.
+still() {
+	local n psnr ok=1
+	[[ -x $ffmpeg ]] || { skip "RGA upscale: no $ffmpeg"; return; }
+	{
+		av -f lavfi -i testsrc2=s=1280x720 -frames:v 1 -pix_fmt nv12 -c:v h264_rkmpp -b:v 8M -y "$media/still.mp4" &&
+			av "${hw[@]}" -stream_loop 299 -i "$media/still.mp4" -filter_complex \
+				"[0:v]split[a][b];[a]$up,hwdownload,format=nv12[up];[b]$down,hwdownload,format=nv12[down]" \
+				-map '[up]' -f framemd5 -y "$media/up.md5" -map '[down]' -f framemd5 -y "$media/down.md5" &&
+			av "${hw[@]}" -i "$media/still.mp4" -vf "$up,hwdownload,format=nv12" -f rawvideo -y "$media/up.nv12"
+	} 2> log/upscale.log || { fail "RGA upscale: see log/upscale.log"; return; }
+	for n in up down; do
+		# <frames> <different ones>
+		sed '/^#/d; s/.*, *//' "$media/$n.md5" | sort | uniq -c | sort -rn |
+			awk '{ n += $1 } END { print n, NR }' > "$media/$n.count"
+		echo "$n: $(< "$media/$n.count") (frames, different ones)" >> log/upscale.log
+		[[ $(< "$media/$n.count") == "300 1" ]] || ok=
+	done
+	# RGA3 upscales one source pixel too far right and down, in hardware: shift the reference too.
+	psnr=$(psnr -f rawvideo -pix_fmt nv12 -s 1920x1080 -i "$media/up.nv12" -i "$media/still.mp4" \
+		-lavfi '[1:v]geq=lum=p(X-1\,Y-1):cb=p(X-1\,Y-1):cr=p(X-1\,Y-1),scale=1920:1080[r];[0:v][r]psnr' 2>> log/upscale.log)
+	awk -v p="${psnr:-0}" 'BEGIN { exit !(p >= 30) }' || ok=
+	if [[ -n $ok ]]; then
+		pass "RGA upscale and downscale, 300 frames each, identical: $psnr dB"
+	else
+		fail "RGA upscale and downscale: $(< "$media/up.count") and $(< "$media/down.count") (frames, different ones; want 300 1), ${psnr:-no} dB, want 30"
+	fi
 }
 
 together() {
@@ -168,6 +204,7 @@ trap 'rm -rf "$media"' EXIT
 
 npu
 codecs
+still
 together
 run rknpu-abuse tests/rknpu-abuse
 run mpp-abuse tests/mpp-abuse
