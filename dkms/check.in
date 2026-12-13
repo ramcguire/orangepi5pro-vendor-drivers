@@ -8,8 +8,9 @@
 # A kernel the drivers didn't build for boots without them: mainline's drivers are
 # blacklisted or their nodes disabled, so the NPU, codecs and RGA are just
 # gone. kernel only warns, and never fails the install. boot logs errors, writes the
-# login message (/run/motd.d) and fails the unit. boot also checks the system DMA heap is
-# render's. reload leaves a module in use, or one DKMS didn't build, as it is.
+# login message (/run/motd.d) and fails the unit. boot also checks that each core has its
+# driver, the devices' groups, and that MPP can allocate. reload leaves a module in use, or
+# one DKMS didn't build, as it is.
 version=@VERSION@
 packages="@PACKAGES@"
 modules=$(echo "$packages" | tr - _)
@@ -49,6 +50,27 @@ loaded() {
 	cat "/sys/module/$1/parameters/opi5_version" 2> /dev/null || echo none
 }
 
+# cores <driver> <device> <count>: the driver has that many.
+cores() {
+	n=0
+	for dev in "/sys/bus/platform/drivers/$1"/*."$2"; do
+		[ ! -e "$dev" ] || n=$((n + 1))
+	done
+	[ $n -eq "$3" ] || problems="$problems
+$1 has $n of $3 cores: see the kernel log, and user_overlays in /boot/armbianEnv.txt."
+}
+
+# node <device> <group>: the udev rule gave it to the group.
+node() {
+	if [ ! -c "$1" ]; then
+		problems="$problems
+$1 is missing."
+	elif [ "$(stat -c '%G %a' "$1")" != "$2 660" ]; then
+		problems="$problems
+$1 is $(stat -c '%U:%G %a' "$1"), not root:$2 660: see 60-rockchip-vendor.rules."
+	fi
+}
+
 boot() {
 	kver=$(uname -r) problems=
 	for mod in $modules; do
@@ -82,15 +104,23 @@ $mod $disk is installed for $kver, but the package is $version: run dkms autoins
 $mod: $running is loaded, $disk installed: reboot."
 		fi
 	done
+	cores mpp_rkvdec2 rkvdec-core 2
+	cores mpp_rkvenc2 rkvenc-core 2
+	cores rga3 rga 2
+	cores rga2 rga 1
+	# A reload just made the nodes: wait for udev to set their groups.
+	udevadm settle -t 10 2> /dev/null || true
+	node /dev/mpp_service video
+	node /dev/rga video
+	node /dev/rknpu render
 	# The udev rule opens heaps by name: a renamed system heap would leave the NPU to root.
-	heap=/dev/dma_heap/system
-	if [ ! -c "$heap" ]; then
-		problems="$problems
-$heap is missing: librknnrt can't allocate."
-	elif [ "$(stat -c '%G %a' "$heap")" != "render 660" ]; then
-		problems="$problems
-$heap is $(stat -c '%U:%G %a' "$heap"), not root:render 660: see 60-rockchip-vendor.rules."
-	fi
+	node /dev/dma_heap/system render
+	# Jellyfin's MPP (in Immich too) allocates from card0, by that name. panthor, the GPU's
+	# driver, can't allocate for it.
+	card=$(readlink -f /sys/class/drm/card0/device/driver 2> /dev/null)
+	card=${card##*/}
+	[ "$card" = rockchip-drm ] || problems="$problems
+/dev/dri/card0's driver is ${card:-missing}, not rockchip-drm: Immich and FFmpeg can't use the codecs."
 	if [ -z "$problems" ]; then
 		rm -f "$motd"
 		echo "$packages $version loaded"
