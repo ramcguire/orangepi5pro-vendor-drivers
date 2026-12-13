@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Install the package beside this script and test the drivers on the hardware, as root on the
+# board (mise run board-test sends it there with the package and the abuse tests):
+#
+#   ./board-test.sh [--no-install]    # --no-install: test what's installed, e.g. after a reboot
+#
+# Never reboots. Reloads the modules, so stop their users first. Exits nonzero if a test
+# failed; a skipped one is a missing tool. Logs go in log/, and packages stay in deb/ for
+# rolling back. The tools and files it needs are the variables below.
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+
+ffmpeg=${FFMPEG:-/opt/rkmpp-bench/bin/ffmpeg} # with rkmpp and rkrga
+classify=${RKNN_CLASSIFY:-rknn-classify}
+rknn=${RKNN_DIR:-/usr/local/share/opi5-rknn}
+name=orangepi5pro-vendor-drivers
+check=/usr/lib/$name/check
+npu_power=/sys/bus/platform/devices/fdab0000.npu/power/runtime_status
+
+failures=0 skips=0
+pass() { echo "PASS $*"; }
+fail() { echo "FAIL $*"; failures=$((failures + 1)); }
+skip() { echo "SKIP $*"; skips=$((skips + 1)); }
+# run <name> <command...>: passes if it exits 0; its output goes to log/<name>.log.
+run() {
+	local what=$1
+	shift
+	if timeout -k 5 600 "$@" < /dev/null > "log/$what.log" 2>&1; then
+		pass "$what"
+	else
+		fail "$what (exit $?):"
+		tail -n 5 "log/$what.log" | sed 's/^/     /'
+	fi
+}
+installed() { dpkg-query -W -f '${Version}' "$name" 2> /dev/null || true; }
+finish() {
+	sync
+	echo
+	echo "$failures failed, $skips skipped: $(installed) on $(uname -r); logs in $PWD/log"
+	if [[ -n ${old:-} && $old != "$(installed)" ]]; then
+		if [[ -f deb/${name}_${old}_all.deb ]]; then
+			echo "To roll back: apt-get install -y --allow-downgrades $PWD/deb/${name}_${old}_all.deb"
+		else
+			echo "No package of $old in $PWD/deb to roll back to."
+		fi
+	fi
+	[[ $failures -eq 0 ]]
+	exit
+}
+
+[[ $EUID -eq 0 ]] || { echo "run it as root" >&2; exit 2; }
+rm -rf log
+mkdir -p log deb
+start=$(date '+%F %T')
+
+if [[ ${1:-} != --no-install ]]; then
+	old=$(installed)
+	debs=("${name}"_*_all.deb)
+	[[ ${#debs[@]} -eq 1 && -f ${debs[0]} ]] || { echo "need one package beside the script" >&2; exit 2; }
+	mv "${debs[0]}" deb/
+	run install env DEBIAN_FRONTEND=noninteractive \
+		apt-get install -y --reinstall --allow-downgrades "$PWD/deb/${debs[0]}"
+	[[ $failures -eq 0 ]] || finish
+	if grep -q 'reboot to apply' log/install.log; then
+		sync
+		echo "Not tested yet: the overlays changed. Reboot, then run this again with --no-install."
+		exit 3
+	fi
+fi
+
+# The installed build is loaded, with the devices' permissions.
+run loaded "$check" boot
+[[ $failures -eq 0 ]] || finish
+
+# One inference run: <log name> <core mask> <loops>.
+infer() {
+	"$classify" "$rknn/mobilenet_v1.rknn" "$rknn/dog_224x224.ppm" "$2" "$3" \
+		< /dev/null > "log/$1.log" 2>&1 && grep -q '^top5=156:0\.88' "log/$1.log"
+}
+have_npu=
+if command -v "$classify" > /dev/null && [[ -f $rknn/mobilenet_v1.rknn ]]; then have_npu=1; fi
+
+npu() {
+	local mask pids=() ok=1
+	[[ -n $have_npu ]] || { skip "NPU inference: no $classify or $rknn"; return; }
+	for mask in 0 1 2 4 3 7; do
+		if infer "npu-$mask" $mask 200; then
+			pass "inference, core mask $mask: $(sed -n 's/^ips=//p' "log/npu-$mask.log")/s"
+		else
+			fail "inference, core mask $mask: see log/npu-$mask.log"
+		fi
+	done
+	for mask in 1 2 4; do
+		infer "npu-client-$mask" $mask 500 &
+		pids+=($!)
+	done
+	for mask in "${pids[@]}"; do wait "$mask" || ok=; done
+	if [[ -n $ok ]]; then pass "3 clients at once"; else fail "3 clients at once: see log/npu-client-*.log"; fi
+}
+
+# The NPU powers off a few seconds after its last job.
+npu_idle() {
+	local i
+	for ((i = 0; i < 15; i++)); do
+		[[ $(cat $npu_power) != suspended ]] || { pass "the NPU powers off when idle"; return; }
+		sleep 1
+	done
+	fail "the NPU is still $(cat $npu_power) after 15 s idle"
+}
+
+av() { timeout -k 5 120 "$ffmpeg" -nostdin -v error "$@" < /dev/null; }
+hw=(-hwaccel rkmpp -hwaccel_output_format drm_prime)
+scale=scale_rkrga=w=1280:h=720:format=nv12
+transcode() { av "${hw[@]}" -i "$media/a.mp4" -vf $scale -c:v hevc_rkmpp -b:v 4M -y "$1"; }
+scaled_md5() { av "${hw[@]}" -i "$media/a.mp4" -vf "$scale,hwdownload,format=nv12" -f md5 -; }
+
+codecs() {
+	local psnr n pids=() ok=1 first md5
+	[[ -x $ffmpeg ]] || { skip "codecs: no $ffmpeg"; return; }
+	{
+		av -f lavfi -i testsrc2=s=1920x1080:r=30:d=10 -pix_fmt nv12 -c:v h264_rkmpp -b:v 8M -y "$media/a.mp4" &&
+			transcode "$media/b.mp4"
+	} 2> log/codecs.log || { fail "H.264 encode, decode, RGA scale, HEVC encode: see log/codecs.log"; return; }
+	# Decoded and scaled in software, for comparison.
+	psnr=$(timeout 300 "$ffmpeg" -nostdin -hide_banner -i "$media/a.mp4" -i "$media/b.mp4" \
+		-lavfi '[0:v]scale=1280:720[r];[1:v][r]psnr' -f null - < /dev/null 2>&1 |
+		tee -a log/codecs.log | sed -n 's/.*PSNR.* average:\([0-9.]*\).*/\1/p')
+	if awk -v p="${psnr:-0}" 'BEGIN { exit !(p >= 30) }'; then
+		pass "H.264 encode, decode, RGA scale, HEVC encode: $psnr dB"
+	else
+		fail "the transcode doesn't match its source: ${psnr:-no} dB, want 30"
+	fi
+	# The encoder's output varies between runs; the decoder's and RGA's doesn't.
+	first=$(scaled_md5 2>> log/codecs.log)
+	for n in 1 2 3; do scaled_md5 > "$media/$n.md5" 2>> log/codecs.log & pids+=($!); done
+	for n in "${pids[@]}"; do wait "$n" || ok=; done
+	for n in 1 2 3; do
+		md5=$(< "$media/$n.md5")
+		[[ -n $first && $md5 == "$first" ]] || ok=
+	done
+	if [[ -n $ok ]]; then pass "3 decodes and scales at once, identical"; else fail "3 decodes and scales at once differ or failed: see log/codecs.log"; fi
+}
+
+together() {
+	local n pids=() ok=1
+	[[ -n $have_npu && -f $media/a.mp4 ]] || { skip "NPU and codecs together"; return; }
+	for n in 1 2 3; do transcode "$media/c$n.mp4" 2>> log/codecs.log & pids+=($!); done
+	infer npu-together 7 3000 || ok=
+	for n in "${pids[@]}"; do wait "$n" || ok=; done
+	if [[ -n $ok ]]; then pass "NPU and codecs together"; else fail "NPU and codecs together: see log/npu-together.log, log/codecs.log"; fi
+}
+
+reloads() {
+	local n
+	for n in 1 2 3 4 5; do
+		if ! "$check" reload > log/reload.log 2>&1 || grep -qE "in use|didn't load|isn't built" log/reload.log ||
+			! "$check" boot >> log/reload.log 2>&1; then
+			fail "module reload $n of 5:"
+			sed 's/^/     /' log/reload.log
+			return
+		fi
+	done
+	pass "5 module reloads"
+}
+
+media=$(mktemp -d)
+trap 'rm -rf "$media"' EXIT
+
+npu
+codecs
+together
+run rknpu-abuse tests/rknpu-abuse
+run mpp-abuse tests/mpp-abuse
+run rga-abuse setpriv --bounding-set=-sys_rawio --inh-caps=-sys_rawio tests/rga-abuse
+reloads
+# Still right after the resets and reloads.
+if [[ -n $have_npu ]]; then
+	if infer npu-after 7 200; then pass "inference afterwards"; else fail "inference afterwards: see log/npu-after.log"; fi
+	npu_idle
+fi
+
+journalctl -k --since "$start" --no-pager -o short-monotonic > log/kernel.log
+if bad=$(grep -E 'BUG|WARNING:|Oops|Call trace|refcount_t|Unable to handle' log/kernel.log); then
+	fail "kernel log:"
+	head -n 10 <<< "$bad" | sed 's/^/     /'
+else
+	pass "no kernel warnings"
+fi
+finish

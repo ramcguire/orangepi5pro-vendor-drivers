@@ -76,6 +76,13 @@ outputs = ["out/tests/*"]
 # The chown: make runs as root in the container.
 run = "{{vars.armbian}} {{vars.builder}} -c \"make -C tests/abuse && chown -R --reference=. out/tests\""
 
+[tasks.board-test]
+description = "Build the package, install it on the board and test it there (tests/board/board-test.sh); `-- --no-install` tests what's installed. OPI5_SSH is the ssh command, for root@ the board"
+run = [
+  "{{vars.armbian}} {{vars.builder}} tests/board/pack.sh",
+  "{{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"mkdir -p opi5-board-test && cd opi5-board-test && rm -rf *.deb tests && tar -xf - && ./board-test.sh\" < out/board-test.tar",
+]
+
 [tasks.shell]
 description = "A shell in the builder image: the repository in /src, the test kernel in /work/test-kernel"
 run = "{{vars.armbian}} --interactive --tty {{vars.builder}}"
