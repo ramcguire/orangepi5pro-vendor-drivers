@@ -27,6 +27,10 @@ indent_style = tab
 trim_trailing_whitespace = false
 insert_final_newline = false
 
+# Python aligns continuation lines.
+[*.py]
+indent_size = unset
+
 # Markdown indents follow list nesting, not a fixed width.
 [*.md]
 indent_size = unset
