@@ -61,8 +61,12 @@ description = "Install the package against Armbian's headers and DTB packages; a
 run = "{{vars.docker}} --platform linux/arm64 {{vars.debian}} tests/dkms-check.sh"
 
 [tasks.kunit]
-description = "Build the test kernel and drivers/ against it, and run their KUnit suites and its debug checks in QEMU (tests/kunit/kunit.sh); results in out/kunit/"
+description = "Build the test kernel and drivers/ against it, and run their KUnit suites and its debug checks in QEMU; results in out/kunit/"
 run = "{{vars.armbian}} {{vars.builder}} tests/kunit/kunit.sh /work/test-kernel"
+
+[tasks.hw]
+description = "Boot the drivers in QEMU against a faked RK3588 device tree and run the abuse tests' board-free half (tests/hw/hw-test.sh); reuses kunit's test kernel, results in out/hw/"
+run = "{{vars.armbian}} {{vars.builder}} tests/hw/hw-test.sh /work/test-kernel"
 
 [tasks.vendor-log]
 description = "List Rockchip's MPP and RGA commits since the last review (tools/vendor-log.sh)"

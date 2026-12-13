@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * The RK3588 blocks the drivers bind, faked onto QEMU's virt machine so tests/hw/hw-test.sh
+ * can probe them without the board: the CRU, the NPU cores and their IOMMUs, the RGA2 node
+ * the overlay retargets, and the codec SRAM. Appended to virt's own DTS (dumpdtb), then the
+ * shipped overlay (dkms/overlays/) merges on top. Register contents are seeded from
+ * tests/hw/hw-init.c; here we only describe the nodes. Clocks are the real rk3588-cru (its
+ * MMIO reads back zero under QEMU, which is enough to probe), with a fixed-clock for the NPU
+ * so devfreq has a rate to read.
+ */
+#include <dt-bindings/clock/rockchip,rk3588-cru.h>
+#include <dt-bindings/reset/rockchip,rk3588-cru.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+
+#define MMU(label, addr, spi, aclk, iface) \
+	label: iommu@addr { \
+		compatible = "rockchip,rk3588-iommu", "rockchip,rk3568-iommu"; \
+		reg = <0x0 0x##addr 0x0 0x100>; \
+		interrupts = <GIC_SPI spi 4>; \
+		clocks = <&cru aclk>, <&cru iface>; \
+		clock-names = "aclk", "iface"; \
+		#iommu-cells = <0>; \
+		rockchip,disable-mmu-reset; \
+	}
+
+#define NPU(label, pc, cna, core, n, spi, mmu) \
+	label: npu@pc { \
+		compatible = "rockchip,rk3588-rknn-core"; \
+		reg = <0x0 0x##pc 0x0 0x1000>, <0x0 0x##cna 0x0 0x1000>, \
+		      <0x0 0x##core 0x0 0x1000>; \
+		reg-names = "pc", "cna", "core"; \
+		interrupts = <GIC_SPI spi 4>; \
+		clocks = <&cru ACLK_NPU##n>, <&cru HCLK_NPU##n>, <&npu_clk>, <&cru PCLK_NPU_ROOT>; \
+		clock-names = "aclk", "hclk", "npu", "pclk"; \
+		resets = <&cru SRST_A_RKNN##n>, <&cru SRST_H_RKNN##n>; \
+		reset-names = "srst_a", "srst_h"; \
+		iommus = <&mmu>; \
+		npu-supply = <&vdd>; \
+		sram-supply = <&vdd>; \
+	}
+
+/ {
+	/* Keep the kernel off the MMIO hole we seed registers into. */
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		mmio@fd000000 {
+			reg = <0x0 0xfd000000 0x0 0x3000000>;
+			no-map;
+		};
+	};
+
+	xin24m: xin24m {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24000000>;
+		clock-output-names = "xin24m";
+	};
+
+	npu_clk: npu-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <800000000>;
+		clock-output-names = "scmi_npu";
+	};
+
+	vdd: vdd {
+		compatible = "regulator-fixed";
+		regulator-name = "vdd";
+		regulator-min-microvolt = <800000>;
+		regulator-max-microvolt = <800000>;
+		regulator-always-on;
+	};
+
+	php_grf: syscon@fd5b0000 {
+		compatible = "rockchip,rk3588-php-grf", "syscon";
+		reg = <0x0 0xfd5b0000 0x0 0x1000>;
+	};
+
+	cru: clock-controller@fd7c0000 {
+		compatible = "rockchip,rk3588-cru";
+		reg = <0x0 0xfd7c0000 0x0 0x5c000>;
+		rockchip,grf = <&php_grf>;
+		#clock-cells = <1>;
+		#reset-cells = <1>;
+	};
+
+	sram@ff001000 {
+		compatible = "mmio-sram";
+		reg = <0x0 0xff001000 0x0 0xef000>;
+		ranges = <0x0 0x0 0xff001000 0xef000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		vdec0_sram: codec-sram@0 { reg = <0x0 0x78000>; };
+		vdec1_sram: codec-sram@78000 { reg = <0x78000 0x77000>; };
+	};
+
+	NPU(npu0, fdab0000, fdab1000, fdab3000, 0, 110, npu0_mmu);
+	MMU(npu0_mmu, fdab9000, 110, ACLK_NPU0, HCLK_NPU0);
+	NPU(npu1, fdac0000, fdac1000, fdac3000, 1, 111, npu1_mmu);
+	MMU(npu1_mmu, fdaca000, 111, ACLK_NPU1, HCLK_NPU1);
+	NPU(npu2, fdad0000, fdad1000, fdad3000, 2, 112, npu2_mmu);
+	MMU(npu2_mmu, fdada000, 112, ACLK_NPU2, HCLK_NPU2);
+
+	/* Mainline's RGA2 node; the overlay retargets &rga onto it. */
+	rga: rga@fdb80000 {
+		compatible = "rockchip,rk3588-rga";
+		reg = <0x0 0xfdb80000 0x0 0x180>;
+		interrupts = <GIC_SPI 116 4>;
+		clocks = <&cru ACLK_RGA2>, <&cru HCLK_RGA2>, <&cru CLK_RGA2_CORE>;
+		clock-names = "aclk", "hclk", "sclk";
+	};
+
+	/* Mainline's decoder nodes, which the overlay disables in favour of MPP's. */
+	vdec0: video-codec@fdc38000 { status = "disabled"; };
+	vdec0_mmu: iommu@fdc38700 { status = "disabled"; };
+	vdec1: video-codec@fdc40000 { status = "disabled"; };
+	vdec1_mmu: iommu@fdc40700 { status = "disabled"; };
+};

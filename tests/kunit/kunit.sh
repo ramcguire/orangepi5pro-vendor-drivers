@@ -1,33 +1,18 @@
 #!/usr/bin/env bash
-# KUnit and the kernel's debug checks for drivers/, on a test kernel in QEMU:
+# KUnit and the kernel's debug checks for drivers/, in QEMU (mise run kunit):
 #
-#   tests/kunit/kunit.sh [dir]   # dir defaults to work/test-kernel
+#   tests/kunit/kunit.sh [dir]   # the test kernel's, default work/test-kernel
 #
-# Builds mainline $test_kernel in dir for QEMU's virt machine: arm64's
-# virtconfig plus kernel.config (KUnit, KASAN, UBSAN, lockdep, DMA API checks,
-# the lockup and hung-task detectors). Never released. Then the package's sources with their
-# KUnit tests, out of tree against it, which fails on a symbol the kernel lacks. Boots it with
-# an initramfs of the test modules, their dependencies, and init.c as /init,
-# which loads them (KUnit runs a module's suites as it loads) and prints the results. Fails
-# unless every module loads, each reports a suite, no test fails, and the kernel logs no BUG,
-# Oops, panic, or KASAN, UBSAN, lockdep or DMA-API report. Logs and results go to
-# $OUT_DIR/kunit/.
+# Builds the drivers with their KUnit tests against the test kernel, and boots it with init.c
+# as /init, which loads the test modules (that runs them) and prints the results. Fails on a
+# failed or missing suite, or a BUG, Oops, KASAN, UBSAN, lockdep or DMA-API report in the
+# kernel log. Logs and results go to out/kunit/.
 set -euo pipefail
 
 # shellcheck source=tools/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../tools/lib.sh"
-# Mainline, on the line Armbian's current builds.
-# renovate: datasource=git-tags depName=linux packageName=https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
-test_kernel=v6.18.67
-cross=
-[[ $(uname -m) == aarch64 ]] || cross=aarch64-linux-gnu-
-dir=${1:-$here/work/test-kernel}
-ver=${test_kernel#v}
-src=$dir/linux-$ver
-build=$dir/build
-fragment=$here/tests/kunit/kernel.config
 results=$out/kunit
-timeout=${KUNIT_TIMEOUT:-900}
+timeout=900
 
 for tool in qemu-system-aarch64 cpio depmod; do
 	command -v "$tool" > /dev/null && continue
@@ -37,45 +22,8 @@ for tool in qemu-system-aarch64 cpio depmod; do
 	break
 done
 
-if [[ ! -f $src/Makefile ]]; then
-	mkdir -p "$dir"
-	rm -rf "$dir"/linux-*
-	echo "downloading linux-$ver"
-	curl -fsSL --retry 5 --retry-all-errors "https://cdn.kernel.org/pub/linux/kernel/v${ver%%.*}.x/linux-$ver.tar.xz" |
-		tar -xJ -C "$dir"
-fi
-# Its own, which CI caches.
-export CCACHE_DIR=$dir/ccache
-mkdir -p "$CCACHE_DIR"
-[[ -f $CCACHE_DIR/ccache.conf ]] || echo "max_size = 2G" > "$CCACHE_DIR/ccache.conf"
-mk=(make -C "$src" O="$build" ARCH=arm64 "CROSS_COMPILE=ccache $cross" -j"$(nproc)")
-
-# Only a changed kernel or fragment reconfigures, so an unchanged one rebuilds nothing.
-{ echo "# linux-$ver"; cat "$fragment"; } > "$tmp/config.input"
-if ! cmp -s "$tmp/config.input" "$build/.config.input"; then
-	rm -rf "$build"
-	mkdir -p "$build"
-	"${mk[@]}" -s virtconfig
-	# The last assignment wins.
-	cat "$fragment" >> "$build/.config"
-	"${mk[@]}" -s olddefconfig 2>&1 | { grep -v 'override: reassigning' || true; } >&2
-	cp "$tmp/config.input" "$build/.config.input"
-fi
-missing=()
-while IFS= read -r line; do
-	case $line in
-	CONFIG_*=*) grep -qx "$line" "$build/.config" || missing+=("$line") ;;
-	"# CONFIG_"*" is not set")
-		sym=${line#\# }
-		sym=${sym%% *}
-		! grep -q "^$sym=" "$build/.config" || missing+=("$sym=n")
-		;;
-	esac
-done < "$fragment"
-[[ ${#missing[@]} -eq 0 ]] || die "not in the test kernel's .config (unmet dependency?): ${missing[*]}"
-
-echo "building linux-$ver"
-"${mk[@]}" -s Image modules
+# shellcheck source=tests/kernel.sh
+source "$here/tests/kernel.sh"
 release=$("${mk[@]}" -s kernelrelease)
 
 # Our copy of a header headers packages lack.
@@ -138,7 +86,7 @@ timeout "$timeout" qemu-system-aarch64 \
 	tr -d '\r' > "$results/console.log" || status=$?
 case $status in
 0) ;;
-124) echo "::error::QEMU timed out after ${timeout}s (KUNIT_TIMEOUT)" ;;
+124) echo "::error::QEMU timed out after ${timeout}s" ;;
 *) echo "::error::QEMU exited with $status" ;;
 esac
 
