@@ -92,4 +92,95 @@ static inline int rga_mm_check_phys(const struct rga_external_buffer *external_b
 	return -EPERM;
 }
 
+/* opi5: RGA2 gets the ROP mask's address as given, unmapped: the same rule. */
+static inline int rga_mm_check_rop_mask(const struct rga_req *req,
+					const struct rga_session *session)
+{
+	if (!req->rop_mask_addr || (session && session->allow_phys))
+		return 0;
+
+	rga_err("ROP mask address 0x%llx refused: needs CAP_SYS_RAWIO\n",
+		(unsigned long long)req->rop_mask_addr);
+	return -EPERM;
+}
+
+static inline bool rga_mm_has_three_planes(uint32_t format)
+{
+	switch (format) {
+	case RGA_FORMAT_YCbCr_422_P:
+	case RGA_FORMAT_YCbCr_420_P:
+	case RGA_FORMAT_YCrCb_422_P:
+	case RGA_FORMAT_YCrCb_420_P:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/*
+ * opi5: handles are positive ints. Others weren't looked up, and reached the core as
+ * addresses. Only the fields that are used: without uv_addr, librga leaves v_addr junk.
+ * With it, a three-plane format needs all three.
+ */
+static inline int rga_mm_check_handles(const struct rga_req *req)
+{
+	const struct rga_img_info_t *imgs[] = { &req->src, &req->dst, &req->pat };
+	int i;
+
+	if (!(req->handle_flag & 1))
+		return 0;
+
+	for (i = 0; i < ARRAY_SIZE(imgs); i++) {
+		const struct rga_img_info_t *img = imgs[i];
+
+		if (!img->yrgb_addr)
+			continue;
+		if (img->yrgb_addr > INT_MAX || img->uv_addr > INT_MAX ||
+		    (img->uv_addr && img->v_addr > INT_MAX)) {
+			rga_err("invalid handles 0x%llx, 0x%llx, 0x%llx\n",
+				(unsigned long long)img->yrgb_addr,
+				(unsigned long long)img->uv_addr,
+				(unsigned long long)img->v_addr);
+			return -EINVAL;
+		}
+		if (img->uv_addr && !img->v_addr && rga_mm_has_three_planes(img->format)) {
+			rga_err("format 0x%x needs a handle for its third plane\n", img->format);
+			return -EINVAL;
+		}
+	}
+
+	return 0;
+}
+
+static inline bool rga_mm_is_need_mmu(const struct rga_job *job,
+				      const struct rga_internal_buffer *buffer)
+{
+	if (buffer == NULL || job == NULL || job->scheduler == NULL)
+		return false;
+
+	/* RK_IOMMU no need to configure enable or not in the driver. */
+	if (job->scheduler->data->mmu == RGA_IOMMU)
+		return false;
+
+	/* RK_MMU need to configure enable or not in the driver. */
+	if (buffer->mm_flag & RGA_MEM_PHYSICAL_CONTIGUOUS)
+		return false;
+	else if (buffer->mm_flag & RGA_MEM_NEED_USE_IOMMU)
+		return true;
+
+	return false;
+}
+
+/*
+ * opi5: the MMU is on or off for a whole image. Off, a plane that isn't contiguous
+ * would have its userspace address used as a physical one.
+ */
+static inline bool rga_mm_image_needs_mmu(const struct rga_job *job,
+					  const struct rga_job_buffer *job_buf)
+{
+	return rga_mm_is_need_mmu(job, job_buf->y_addr) ||
+	       rga_mm_is_need_mmu(job, job_buf->uv_addr) ||
+	       rga_mm_is_need_mmu(job, job_buf->v_addr);
+}
+
 #endif

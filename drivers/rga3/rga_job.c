@@ -50,11 +50,11 @@ static int rga_job_cleanup(struct rga_job *job)
 static int rga_job_judgment_support_core(struct rga_job *job)
 {
 	int ret = 0;
-	uint32_t mm_flag;
-	struct rga_req *req;
+	int i, j;
+	struct rga_req *req = &job->rga_command_base;
+	const struct rga_img_info_t *imgs[] = { &req->src, &req->dst, &req->pat };
 	struct rga_mm *mm;
 
-	req = &job->rga_command_base;
 	mm = rga_drvdata->mm;
 	if (mm == NULL) {
 		rga_job_err(job, "rga mm is null!\n");
@@ -63,42 +63,29 @@ static int rga_job_judgment_support_core(struct rga_job *job)
 
 	mutex_lock(&mm->lock);
 
-	if (likely(req->src.yrgb_addr > 0)) {
-		ret = rga_mm_lookup_flag(mm, req->src.yrgb_addr);
-		if (ret < 0)
-			goto out_finish;
-		else
-			mm_flag = (uint32_t)ret;
+	for (i = 0; i < ARRAY_SIZE(imgs); i++) {
+		/* opi5: every plane, not only the first. Without uv_addr, v_addr is junk. */
+		const uint64_t handles[] = {
+			imgs[i]->yrgb_addr,
+			imgs[i]->uv_addr,
+			imgs[i]->uv_addr ? imgs[i]->v_addr : 0,
+		};
 
-		if (~mm_flag & RGA_MEM_UNDER_4G) {
-			job->flags |= RGA_JOB_UNSUPPORT_RGA_MMU;
-			goto out_finish;
-		}
-	}
+		if (!imgs[i]->yrgb_addr)
+			continue;
 
-	if (likely(req->dst.yrgb_addr > 0)) {
-		ret = rga_mm_lookup_flag(mm, req->dst.yrgb_addr);
-		if (ret < 0)
-			goto out_finish;
-		else
-			mm_flag = (uint32_t)ret;
+		for (j = 0; j < ARRAY_SIZE(handles); j++) {
+			if (!handles[j])
+				continue;
 
-		if (~mm_flag & RGA_MEM_UNDER_4G) {
-			job->flags |= RGA_JOB_UNSUPPORT_RGA_MMU;
-			goto out_finish;
-		}
-	}
+			ret = rga_mm_lookup_flag(mm, handles[j]);
+			if (ret < 0)
+				goto out_finish;
 
-	if (req->pat.yrgb_addr > 0) {
-		ret = rga_mm_lookup_flag(mm, req->pat.yrgb_addr);
-		if (ret < 0)
-			goto out_finish;
-		else
-			mm_flag = (uint32_t)ret;
-
-		if (~mm_flag & RGA_MEM_UNDER_4G) {
-			job->flags |= RGA_JOB_UNSUPPORT_RGA_MMU;
-			goto out_finish;
+			if (~ret & RGA_MEM_UNDER_4G) {
+				job->flags |= RGA_JOB_UNSUPPORT_RGA_MMU;
+				goto out_finish;
+			}
 		}
 	}
 
@@ -1032,6 +1019,7 @@ struct rga_request *rga_request_config(struct rga_user_request *user_request,
 	struct rga_pending_request_manager *request_manager;
 	struct rga_request *request;
 	struct rga_req *task_list, *old_list;
+	uint32_t i;
 
 	request_manager = rga_drvdata->pend_request_manager;
 	if (request_manager == NULL) {
@@ -1070,6 +1058,14 @@ struct rga_request *rga_request_config(struct rga_user_request *user_request,
 		rga_req_err(request, "rga_user_request task list copy_from_user failed\n");
 		ret = -EFAULT;
 		goto err_free_task_list;
+	}
+
+	for (i = 0; i < user_request->task_num; i++) {
+		ret = rga_mm_check_rop_mask(&task_list[i], session);
+		if (!ret)
+			ret = rga_mm_check_handles(&task_list[i]);
+		if (ret < 0)
+			goto err_free_task_list;
 	}
 
 	spin_lock_irqsave(&request->lock, flags);

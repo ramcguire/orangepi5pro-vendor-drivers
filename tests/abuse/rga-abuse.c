@@ -1,10 +1,10 @@
 /* Requests the RGA driver must refuse: physical addresses, kernel pointers, and other
- * clients' requests and buffers. Starts no RGA job.
+ * clients' requests and buffers. No job reaches an RGA core.
  * Build with tests/abuse/Makefile, then run on the board as root with CAP_SYS_RAWIO dropped:
  *   setpriv --bounding-set=-sys_rawio --inh-caps=-sys_rawio ./rga-abuse
  * Against Rockchip's unhardened driver, cases 2-5 drop references other clients or jobs hold,
  * case 6 makes the kernel use a made-up address as a struct dma_buf (an oops at best), and
- * case 7 leaks every task list but the last. */
+ * case 7 leaks every task list but the last, and cases 11 and 12 leak 256 MB each. */
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/dma-heap.h>
@@ -37,6 +37,13 @@ struct user_request {
 #define REQUEST_CONFIG _IOWR(MAGIC, 0x7, struct user_request)
 #define BLIT_SYNC 0x5017
 #define TASK_BYTES 4096 /* more than a struct rga_req */
+#define RGA_REQ_BYTES 504 /* sizeof(struct rga_req) */
+#define SRC_YRGB_ADDR 8 /* fields in it */
+#define SRC_UV_ADDR 16
+#define SRC_V_ADDR 24
+#define SRC_FORMAT 32
+#define ROP_MASK_ADDR 176
+#define HANDLE_FLAG 360
 
 static int failures;
 
@@ -49,15 +56,16 @@ static void expect(const char *what, int ret, int want_ok)
 	failures += !good;
 }
 
-/* The kernel's unreclaimable slab, in kB. */
-static long slab_kb(void)
+/* A field of /proc/meminfo, in kB. */
+static long meminfo_kb(const char *field)
 {
 	FILE *f = fopen("/proc/meminfo", "r");
 	char line[128];
+	size_t len = strlen(field);
 	long kb = -1;
 
 	while (f && fgets(line, sizeof(line), f))
-		if (sscanf(line, "SUnreclaim: %ld kB", &kb) == 1)
+		if (!strncmp(line, field, len) && sscanf(line + len, ": %ld kB", &kb) == 1)
 			break;
 	if (f)
 		fclose(f);
@@ -69,6 +77,49 @@ static int buffer_op(int rga, unsigned long cmd, struct external_buffer *buffer)
 	struct buffer_pool pool = { .buffers_ptr = (uintptr_t)buffer, .size = 1 };
 
 	return ioctl(rga, cmd, &pool);
+}
+
+/* Jobs refused after taking a 16 MB buffer, by a handle that doesn't exist: the destination's,
+ * or the source's second plane. Each must give the buffer back. */
+static void refused_jobs(int rga, int heap, const char *what, int second_plane)
+{
+	struct img {
+		uint64_t yrgb, uv, v;
+		uint32_t format;
+		uint16_t act_w, act_h, x, y, vir_w, vir_h, unused[3], rd_mode, rest[4];
+	} src = { .format = second_plane ? 0xa : 0x0 /* NV12, RGBA */, .act_w = 640, .act_h = 480,
+		  .vir_w = 640, .vir_h = 480, .rd_mode = 1 }, dst = src;
+	uint8_t task[TASK_BYTES] = { 0 };
+	long before = meminfo_kb("MemAvailable"), lost;
+	int i, refused = 0;
+
+	_Static_assert(sizeof(struct img) == 56, "struct rga_img_info_t");
+	dst.format = 0x0;
+	dst.yrgb = 0x7fffffff;
+	task[HANDLE_FLAG] = 1;
+	for (i = 0; i < 16; i++) {
+		struct dma_heap_allocation_data alloc = { .len = 16 << 20, .fd_flags = O_RDWR | O_CLOEXEC };
+		struct external_buffer buffer = { .type = DMA_BUFFER, .memory_parm = { .size = 16 << 20 } };
+
+		if (ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &alloc) < 0)
+			break;
+		buffer.memory = alloc.fd;
+		if (buffer_op(rga, IMPORT_BUFFER, &buffer) < 0) {
+			close(alloc.fd);
+			break;
+		}
+		src.yrgb = buffer.handle;
+		src.uv = second_plane ? 0x7fffffff : 0;
+		memcpy(task + SRC_YRGB_ADDR, &src, sizeof(src));
+		memcpy(task + SRC_YRGB_ADDR + sizeof(src), &dst, sizeof(dst));
+		refused += ioctl(rga, BLIT_SYNC, task) < 0;
+		buffer_op(rga, RELEASE_BUFFER, &buffer);
+		close(alloc.fd);
+	}
+	expect(what, refused == 16 ? -1 : 0, 0);
+	lost = before - meminfo_kb("MemAvailable");
+	printf("     available memory fell %ld kB\n", lost);
+	expect("  ...without keeping their buffers (under 128 MB)", lost < 128 << 10 ? 0 : -1, 1);
 }
 
 int main(void)
@@ -133,6 +184,44 @@ int main(void)
 	expect("  the refused pool imported nothing (a second release fails)",
 	       buffer_op(a, RELEASE_BUFFER, &in_a), 0);
 
+	/* The mask in the second task, so that checking only the first isn't enough. */
+	static uint8_t tasks[2 * TASK_BYTES];
+	struct user_request two = { .task_ptr = (uintptr_t)tasks, .task_num = 2,
+				    .sync_mode = BLIT_SYNC };
+	uint64_t mask = 0x10000000;
+
+	expect("create a request in A", ioctl(a, REQUEST_CREATE, &two.id), 1);
+	expect("  configure two tasks", ioctl(a, REQUEST_CONFIG, &two), 1);
+	memcpy(tasks + RGA_REQ_BYTES + ROP_MASK_ADDR, &mask, sizeof(mask));
+	expect("8 give one a ROP mask address without CAP_SYS_RAWIO", ioctl(a, REQUEST_CONFIG, &two), 0);
+	memset(tasks, 0, sizeof(tasks));
+
+	/* Only configured: submitted to an unfixed driver, it would read physical memory. */
+	uint64_t handle = 1, address = 0x80000000;
+
+	tasks[RGA_REQ_BYTES + HANDLE_FLAG] = 1;
+	memcpy(tasks + RGA_REQ_BYTES + SRC_YRGB_ADDR, &handle, sizeof(handle));
+	memcpy(tasks + RGA_REQ_BYTES + SRC_V_ADDR, &address, sizeof(address));
+	expect("  configure a handle, with v_addr junk as librga leaves it", ioctl(a, REQUEST_CONFIG, &two), 1);
+	memcpy(tasks + RGA_REQ_BYTES + SRC_YRGB_ADDR, &address, sizeof(address));
+	expect("9 give an address as a handle", ioctl(a, REQUEST_CONFIG, &two), 0);
+
+	/* Submitted, it would have the driver read through a missing buffer. */
+	uint32_t nv12 = 0xa, yuv420p = 0xb;
+	uint64_t none = 0;
+
+	memcpy(tasks + RGA_REQ_BYTES + SRC_YRGB_ADDR, &handle, sizeof(handle));
+	memcpy(tasks + RGA_REQ_BYTES + SRC_UV_ADDR, &handle, sizeof(handle));
+	memcpy(tasks + RGA_REQ_BYTES + SRC_V_ADDR, &none, sizeof(none));
+	memcpy(tasks + RGA_REQ_BYTES + SRC_FORMAT, &nv12, sizeof(nv12));
+	expect("  configure two handles for NV12", ioctl(a, REQUEST_CONFIG, &two), 1);
+	memcpy(tasks + RGA_REQ_BYTES + SRC_FORMAT, &yuv420p, sizeof(yuv420p));
+	expect("10 give a three-plane format only two", ioctl(a, REQUEST_CONFIG, &two), 0);
+	expect("  A cancels it", ioctl(a, REQUEST_CANCEL, &two.id), 1);
+
+	refused_jobs(a, heap, "11 submit jobs with no such destination", 0);
+	refused_jobs(a, heap, "12 submit jobs with no such second plane", 1);
+
 	/* Configured 100000 times: each config leaked the last task list, a slab object, so tens
 	 * of MB in all. The configs aren't submitted, so the task can be zeros. A slab measurement
 	 * over many iterations: skip it when there's no hardware (KASAN makes it slow and noisy). */
@@ -144,11 +233,11 @@ int main(void)
 		int i;
 
 		expect("create a request in A", ioctl(a, REQUEST_CREATE, &config.id), 1);
-		before = slab_kb();
+		before = meminfo_kb("SUnreclaim");
 		for (i = 0, ret = 0; i < 100000 && ret >= 0; i++)
 			ret = ioctl(a, REQUEST_CONFIG, &config);
 		expect("7 configure it 100000 times", ret, 1);
-		grown = slab_kb() - before;
+		grown = meminfo_kb("SUnreclaim") - before;
 		printf("     unreclaimable slab grew %ld kB\n", grown);
 		expect("  ...without leaking the task lists (under 8 MB)", grown < 8192 ? 0 : -1, 1);
 		expect("  A cancels it", ioctl(a, REQUEST_CANCEL, &config.id), 1);

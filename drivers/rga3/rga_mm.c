@@ -1214,24 +1214,6 @@ void rga_mm_dump_buffer(struct rga_internal_buffer *dump_buffer)
 	}
 }
 
-static bool rga_mm_is_need_mmu(struct rga_job *job, struct rga_internal_buffer *buffer)
-{
-	if (buffer == NULL || job == NULL || job->scheduler == NULL)
-		return false;
-
-	/* RK_IOMMU no need to configure enable or not in the driver. */
-	if (job->scheduler->data->mmu == RGA_IOMMU)
-		return false;
-
-	/* RK_MMU need to configure enable or not in the driver. */
-	if (buffer->mm_flag & RGA_MEM_PHYSICAL_CONTIGUOUS)
-		return false;
-	else if (buffer->mm_flag & RGA_MEM_NEED_USE_IOMMU)
-		return true;
-
-	return false;
-}
-
 static int rga_mm_set_mmu_flag(struct rga_job *job)
 {
 	struct rga_mmu_t *mmu_info;
@@ -1240,10 +1222,10 @@ static int rga_mm_set_mmu_flag(struct rga_job *job)
 	int dst_mmu_en;
 	int els_mmu_en;
 
-	src_mmu_en = rga_mm_is_need_mmu(job, job->src_buffer.addr);
-	src1_mmu_en = rga_mm_is_need_mmu(job, job->src1_buffer.addr);
-	dst_mmu_en = rga_mm_is_need_mmu(job, job->dst_buffer.addr);
-	els_mmu_en = rga_mm_is_need_mmu(job, job->els_buffer.addr);
+	src_mmu_en = rga_mm_image_needs_mmu(job, &job->src_buffer);
+	src1_mmu_en = rga_mm_image_needs_mmu(job, &job->src1_buffer);
+	dst_mmu_en = rga_mm_image_needs_mmu(job, &job->dst_buffer);
+	els_mmu_en = rga_mm_image_needs_mmu(job, &job->els_buffer);
 
 	mmu_info = &job->rga_command_base.mmu_info;
 	memset(mmu_info, 0x0, sizeof(*mmu_info));
@@ -1353,12 +1335,14 @@ static int rga_mm_set_mmu_base(struct rga_job *job,
 			yrgb_offset = job_buf->y_addr->virt_addr->offset;
 		if (job_buf->uv_addr->virt_addr != NULL)
 			uv_offset = job_buf->uv_addr->virt_addr->offset;
-		if (job_buf->v_addr->virt_addr != NULL)
+		if (job_buf->v_addr != NULL && job_buf->v_addr->virt_addr != NULL)
 			v_offset = job_buf->v_addr->virt_addr->offset;
 
 		yrgb_count = RGA_GET_PAGE_COUNT(yrgb_size + yrgb_offset);
 		uv_count = RGA_GET_PAGE_COUNT(uv_size + uv_offset);
-		v_count = RGA_GET_PAGE_COUNT(v_size + v_offset);
+		/* opi5: two-plane formats may leave it out. */
+		if (job_buf->v_addr != NULL)
+			v_count = RGA_GET_PAGE_COUNT(v_size + v_offset);
 		page_count = yrgb_count + uv_count + v_count;
 
 		if (page_count <= 0) {
@@ -1404,13 +1388,15 @@ static int rga_mm_set_mmu_base(struct rga_job *job,
 		}
 		rga_mm_sgt_to_page_table(sgt, page_table + yrgb_count, uv_count, false);
 
-		sgt = rga_mm_lookup_sgt(job_buf->v_addr);
-		if (sgt == NULL) {
-			rga_job_err(job, "rga2 cannot get sgt from internal buffer!\n");
-			ret = -EINVAL;
-			goto err_free_page_table;
+		if (job_buf->v_addr != NULL) {
+			sgt = rga_mm_lookup_sgt(job_buf->v_addr);
+			if (sgt == NULL) {
+				rga_job_err(job, "rga2 cannot get sgt from internal buffer!\n");
+				ret = -EINVAL;
+				goto err_free_page_table;
+			}
+			rga_mm_sgt_to_page_table(sgt, page_table + yrgb_count + uv_count, v_count, false);
 		}
-		rga_mm_sgt_to_page_table(sgt, page_table + yrgb_count + uv_count, v_count, false);
 
 		img->yrgb_addr = yrgb_offset;
 		img->uv_addr = (yrgb_count << PAGE_SHIFT) + uv_offset;
@@ -1672,11 +1658,17 @@ static int rga_mm_get_buffer(struct rga_mm *mm,
 
 	mutex_unlock(&mm->lock);
 
+	/* opi5: the core was chosen earlier, and the handle may be another buffer's by now. */
+	if (!rga_mm_check_memory_limit(job->scheduler, internal_buffer->mm_flag)) {
+		ret = -EINVAL;
+		goto put_internal_buffer;
+	}
+
 	ret = rga_mm_get_buffer_info(job, internal_buffer, channel_addr);
 	if (ret < 0) {
 		rga_job_err(job, "handle[%ld] failed to get internal buffer info!\n",
 			(unsigned long)handle);
-		return ret;
+		goto put_internal_buffer;
 	}
 
 	if (internal_buffer->size < require_size) {
@@ -1703,6 +1695,7 @@ static int rga_mm_get_buffer(struct rga_mm *mm,
 	return 0;
 
 put_internal_buffer:
+	*buf = NULL;
 	mutex_lock(&mm->lock);
 	kref_put(&internal_buffer->refcount, rga_mm_kref_release_buffer);
 	mutex_unlock(&mm->lock);
@@ -1744,6 +1737,8 @@ static void rga_mm_put_channel_handle_info(struct rga_mm *mm,
 
 	if (job_buf->page_table)
 		free_pages((unsigned long)job_buf->page_table, job_buf->order);
+
+	memset(job_buf, 0, sizeof(*job_buf));
 }
 
 static int rga_mm_get_channel_handle_info(struct rga_mm *mm,
@@ -1753,7 +1748,7 @@ static int rga_mm_get_channel_handle_info(struct rga_mm *mm,
 					  enum dma_data_direction dir)
 {
 	int ret = 0;
-	int handle = 0;
+	uint64_t handle;
 	int img_size, yrgb_size, uv_size, v_size;
 
 	img_size = rga_image_size_cal(img->vir_w, img->vir_h, img->format,
@@ -1771,7 +1766,7 @@ static int rga_mm_get_channel_handle_info(struct rga_mm *mm,
 			ret = rga_mm_get_buffer(mm, job, handle, &img->yrgb_addr,
 						&job_buf->y_addr, yrgb_size, dir);
 			if (ret < 0) {
-				rga_job_err(job, "handle[%d] Can't get y/rgb address info!\n",
+				rga_job_err(job, "handle[%llu] Can't get y/rgb address info!\n",
 					handle);
 				return ret;
 			}
@@ -1782,7 +1777,7 @@ static int rga_mm_get_channel_handle_info(struct rga_mm *mm,
 			ret = rga_mm_get_buffer(mm, job, handle, &img->uv_addr,
 						&job_buf->uv_addr, uv_size, dir);
 			if (ret < 0) {
-				rga_job_err(job, "handle[%d] Can't get uv address info!\n", handle);
+				rga_job_err(job, "handle[%llu] Can't get uv address info!\n", handle);
 				return ret;
 			}
 		}
@@ -1792,7 +1787,7 @@ static int rga_mm_get_channel_handle_info(struct rga_mm *mm,
 			ret = rga_mm_get_buffer(mm, job, handle, &img->v_addr,
 						&job_buf->v_addr, v_size, dir);
 			if (ret < 0) {
-				rga_job_err(job, "handle[%d] Can't get uv address info!\n", handle);
+				rga_job_err(job, "handle[%llu] Can't get uv address info!\n", handle);
 				return ret;
 			}
 		}
@@ -1802,7 +1797,7 @@ static int rga_mm_get_channel_handle_info(struct rga_mm *mm,
 			ret = rga_mm_get_buffer(mm, job, handle, &img->yrgb_addr,
 						&job_buf->addr, img_size, dir);
 			if (ret < 0) {
-				rga_job_err(job, "handle[%d] Can't get y/rgb address info!\n",
+				rga_job_err(job, "handle[%llu] Can't get y/rgb address info!\n",
 					handle);
 				return ret;
 			}
@@ -1812,17 +1807,25 @@ static int rga_mm_get_channel_handle_info(struct rga_mm *mm,
 	}
 
 	if (job->scheduler->data->mmu == RGA_MMU &&
-	    rga_mm_is_need_mmu(job, job_buf->addr)) {
+	    rga_mm_image_needs_mmu(job, job_buf)) {
 		ret = rga_mm_set_mmu_base(job, img, job_buf);
 		if (ret < 0) {
 			rga_job_err(job, "Can't set RGA2 MMU_BASE from handle!\n");
-
-			rga_mm_put_channel_handle_info(mm, job, job_buf, dir);
 			return ret;
 		}
 	}
 
 	return 0;
+}
+
+static void rga_mm_put_handle_info(struct rga_job *job)
+{
+	struct rga_mm *mm = rga_drvdata->mm;
+
+	rga_mm_put_channel_handle_info(mm, job, &job->src_buffer, DMA_NONE);
+	rga_mm_put_channel_handle_info(mm, job, &job->dst_buffer, DMA_FROM_DEVICE);
+	rga_mm_put_channel_handle_info(mm, job, &job->src1_buffer, DMA_NONE);
+	rga_mm_put_channel_handle_info(mm, job, &job->els_buffer, DMA_NONE);
 }
 
 static int rga_mm_get_handle_info(struct rga_job *job)
@@ -1888,7 +1891,7 @@ static int rga_mm_get_handle_info(struct rga_job *job)
 						     DMA_TO_DEVICE);
 		if (ret < 0) {
 			rga_job_err(job, "Can't get src buffer info from handle!\n");
-			return ret;
+			goto err_put_handle_info;
 		}
 	}
 
@@ -1898,7 +1901,7 @@ static int rga_mm_get_handle_info(struct rga_job *job)
 						     DMA_TO_DEVICE);
 		if (ret < 0) {
 			rga_job_err(job, "Can't get dst buffer info from handle!\n");
-			return ret;
+			goto err_put_handle_info;
 		}
 	}
 
@@ -1920,23 +1923,18 @@ static int rga_mm_get_handle_info(struct rga_job *job)
 		}
 		if (ret < 0) {
 			rga_job_err(job, "Can't get pat buffer info from handle!\n");
-			return ret;
+			goto err_put_handle_info;
 		}
 	}
 
 	rga_mm_set_mmu_flag(job);
 
 	return 0;
-}
 
-static void rga_mm_put_handle_info(struct rga_job *job)
-{
-	struct rga_mm *mm = rga_drvdata->mm;
-
-	rga_mm_put_channel_handle_info(mm, job, &job->src_buffer, DMA_NONE);
-	rga_mm_put_channel_handle_info(mm, job, &job->dst_buffer, DMA_FROM_DEVICE);
-	rga_mm_put_channel_handle_info(mm, job, &job->src1_buffer, DMA_NONE);
-	rga_mm_put_channel_handle_info(mm, job, &job->els_buffer, DMA_NONE);
+err_put_handle_info:
+	/* opi5: give back what was taken, or it's never freed. */
+	rga_mm_put_handle_info(job);
+	return ret;
 }
 
 static void rga_mm_put_channel_external_buffer(struct rga_job_buffer *job_buffer)
