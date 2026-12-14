@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The abuse tests (tests/abuse/) in QEMU, without the board (mise run hw):
+# The abuse tests (tests/abuse/) and rga2-planes (tests/board/) in QEMU, without the board
+# (mise run hw):
 #
 #   tests/hw/hw-test.sh [dir]   # the test kernel's, default work/test-kernel
 #
@@ -43,14 +44,15 @@ done > "$root/modules"
 for t in rga mpp rknpu; do
 	"${cross}gcc" -O2 -Wall -Wextra -Werror -static -o "$root/t/$t-abuse" "$here/tests/abuse/$t-abuse.c"
 done
+"${cross}gcc" -O2 -Wall -Wextra -Werror -static -pthread -o "$root/t/rga2-planes" "$here/tests/board/rga2-planes.c"
 "${cross}gcc" -O2 -Wall -Wextra -Werror -static -o "$root/init" "$here/tests/hw/hw-init.c"
 (cd "$root" && find . | cpio -o -H newc --quiet --owner 0:0) | gzip -1 > "$dir/hw-initramfs.gz"
 
-# 3G of RAM so the SoC's register window, which virt leaves unbacked, is real memory the init
-# can seed and the drivers read back (virt's RAM starts at 0x40000000). dumpdtb and the boot
-# share this, so the /memory node matches.
+# 5G of RAM so the SoC's register window, which virt leaves unbacked, is real memory the init
+# can seed and the drivers read back (virt's RAM starts at 0x40000000), and so that some is above
+# 4 GB, which RGA2 can't use. dumpdtb and the boot share this, so the /memory node matches.
 # shellcheck disable=SC2054 # the commas are inside single arguments
-qemu=(qemu-system-aarch64 -machine virt,gic-version=3 -cpu max,pauth-impdef=on -smp 4 -m 3G
+qemu=(qemu-system-aarch64 -machine virt,gic-version=3 -cpu max,pauth-impdef=on -smp 4 -m 5G
 	-nographic -no-reboot -nic none)
 
 # QEMU hands out virt's own device tree; we append the faked RK3588 nodes and merge the shipped
@@ -80,10 +82,11 @@ case $status in
 esac
 
 fail() { echo "::error::$*"; status=1; }
+# The exempt sync is of RGA2's page tables, which the driver flushes without mapping them.
 grep -q '^hw-test: done ' "$results/console.log" || fail "/init didn't finish (see $results/console.log)"
 while IFS= read -r line; do fail "kernel: $line"; done < <(
 	grep -E 'BUG:|Oops|Kernel panic|Unable to handle kernel|KASAN|kernel BUG at|UBSAN:|DMA-API:|possible (circular|recursive) locking|inconsistent lock state|suspicious RCU usage|refcount_t:' \
-		"$results/console.log" | grep -vE 'DMA-API: (preallocated|debugging enabled)' || true)
+		"$results/console.log" | grep -vE 'DMA-API: (preallocated|debugging enabled|rga2 .* tries to sync DMA memory it has not allocated)' || true)
 
 echo "| Module | Node | Probe |"
 echo "| --- | --- | --- |"
@@ -96,10 +99,10 @@ for pair in "mpp_service:mpp-srv" "rga:rga" "rknpu:RKNPU"; do
 done
 grep -q "^hw-test: node /dev/dma_heap/system present" "$results/console.log" || fail "no system dma-heap"
 
-for t in rga mpp rknpu; do
-	line=$(grep "^hw-test: abuse /t/$t-abuse " "$results/console.log" || true)
-	echo "${line:-hw-test: abuse /t/$t-abuse (no result)}"
-	[[ $line == *"exit 0 signal 0" ]] || fail "$t-abuse: ${line:-did not run}"
+for t in rga2-planes rga-abuse mpp-abuse rknpu-abuse; do
+	line=$(grep "^hw-test: run /t/$t " "$results/console.log" || true)
+	echo "${line:-hw-test: run /t/$t (no result)}"
+	[[ $line == *"exit 0 signal 0"* ]] || fail "$t: ${line:-did not run}"
 done
 
 give_back "$results"

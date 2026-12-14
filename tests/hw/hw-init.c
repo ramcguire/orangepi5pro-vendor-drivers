@@ -9,12 +9,14 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/capability.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -35,7 +37,7 @@ static void seed(uint64_t pa, uint32_t v)
 	close(fd);
 }
 
-static int run(const char *path)
+static int run(const char *path, int rawio)
 {
 	int st;
 	pid_t p = fork();
@@ -43,11 +45,14 @@ static int run(const char *path)
 	if (!p) {
 		char *av[] = { (char *)path, 0 }, *ev[] = { (char *)"OPI5_NO_HW=1", 0 };
 
+		/* As on the board: rga-abuse tests what needs it. rga2-planes uses /dev/mem. */
+		if (!rawio)
+			prctl(PR_CAPBSET_DROP, CAP_SYS_RAWIO);
 		execve(path, av, ev);
 		_exit(127);
 	}
 	waitpid(p, &st, 0);
-	printf("hw-test: abuse %s exit %d signal %d\n", path, WEXITSTATUS(st), WTERMSIG(st));
+	printf("hw-test: run %s exit %d signal %d\n", path, WEXITSTATUS(st), WTERMSIG(st));
 	return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : 1;
 }
 
@@ -96,9 +101,10 @@ int main(void)
 		bad += !ok;
 	}
 
-	bad += run("/t/rga-abuse");
-	bad += run("/t/mpp-abuse");
-	bad += run("/t/rknpu-abuse");
+	bad += run("/t/rga2-planes", 1);
+	bad += run("/t/rga-abuse", 0);
+	bad += run("/t/mpp-abuse", 0);
+	bad += run("/t/rknpu-abuse", 0);
 
 	printf("hw-test: done %d\n", bad);
 	sync();

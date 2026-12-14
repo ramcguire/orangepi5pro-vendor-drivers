@@ -206,6 +206,7 @@ npu
 codecs
 still
 together
+run rga2-planes tests/rga2-planes
 run rknpu-abuse tests/rknpu-abuse
 run mpp-abuse tests/mpp-abuse
 run rga-abuse setpriv --bounding-set=-sys_rawio --inh-caps=-sys_rawio tests/rga-abuse
