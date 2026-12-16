@@ -100,9 +100,7 @@ awk -v dir="$results" '
 fail() { echo "::error::$*"; status=1; }
 grep -q '^kunit-init: done$' "$results/console.log" || fail "/init didn't finish (see $results/console.log)"
 while IFS= read -r line; do fail "${line#kunit-init: error: }"; done < <(grep '^kunit-init: error: ' "$results/console.log" || true)
-while IFS= read -r line; do fail "kernel: $line"; done < <(
-	grep -E 'BUG:|Oops|Kernel panic|Unable to handle kernel|KASAN|kernel BUG at|UBSAN:|DMA-API:|possible (circular|recursive) locking|inconsistent lock state|suspicious RCU usage' \
-		"$results/console.log" || true)
+while IFS= read -r line; do fail "kernel: $line"; done < <(kernel_errors "$results/console.log")
 
 suites=("$results"/*.ktap)
 [[ -f ${suites[0]} ]] || suites=()

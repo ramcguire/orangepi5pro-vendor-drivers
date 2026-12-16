@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2154 # tools/lib.sh sets tmp and here.
 # Sourced by kunit/ and hw/, after tools/lib.sh: builds mainline $test_kernel for QEMU's virt
 # machine (arm64's virtconfig plus kunit/kernel.config) in $1, default work/test-kernel. Sets
-# dir, src, build, cross and mk, the make command for it.
+# dir, src, build, cross and mk, the make command for it; defines kernel_errors.
 
 # The line Armbian's current branch builds.
 # renovate: datasource=git-tags depName=linux packageName=https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
@@ -53,3 +53,10 @@ done < "$fragment"
 
 echo "building linux-$ver"
 "${mk[@]}" -s Image modules
+
+# kernel_errors <console log> [exempt ERE]: each line of a kernel error report, for kunit/
+# and hw/. A DMA-API report's WARNING line is left out: its DMA-API: line is reported itself.
+kernel_errors() {
+	grep -E 'BUG:|Oops|Kernel panic|Unable to handle kernel|KASAN|kernel BUG at|UBSAN:|DMA-API:|WARNING:|refcount_t:|possible (circular|recursive) locking|inconsistent lock state|suspicious RCU usage' "$1" |
+		grep -vE "WARNING: .* at kernel/dma/debug\.c${2:+|$2}" || true
+}

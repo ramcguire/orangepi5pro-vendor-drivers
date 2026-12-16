@@ -84,9 +84,8 @@ esac
 fail() { echo "::error::$*"; status=1; }
 # The exempt sync is of RGA2's page tables, which the driver flushes without mapping them.
 grep -q '^hw-test: done ' "$results/console.log" || fail "/init didn't finish (see $results/console.log)"
-while IFS= read -r line; do fail "kernel: $line"; done < <(
-	grep -E 'BUG:|Oops|Kernel panic|Unable to handle kernel|KASAN|kernel BUG at|UBSAN:|DMA-API:|possible (circular|recursive) locking|inconsistent lock state|suspicious RCU usage|refcount_t:' \
-		"$results/console.log" | grep -vE 'DMA-API: (preallocated|debugging enabled|rga2 .* tries to sync DMA memory it has not allocated)' || true)
+while IFS= read -r line; do fail "kernel: $line"; done < <(kernel_errors "$results/console.log" \
+	'DMA-API: (preallocated|debugging enabled|rga2 .* tries to sync DMA memory it has not allocated)')
 
 echo "| Module | Node | Probe |"
 echo "| --- | --- | --- |"
