@@ -3,13 +3,14 @@
 #
 #   tests/dkms-check.sh [headers-package[=version] ...]   # default: linux-headers-current-rockchip64
 #
-# Installs Armbian's headers from $ARMBIAN_APT (default apt.armbian.com) and the package,
-# builds it for each kernel, applies the overlays to the matching linux-dtb's DTB, then
-# removes it.
+# Installs Armbian's headers from $ARMBIAN_APT (default apt.armbian.com) and the packages,
+# builds them for each kernel, applies the overlays to the matching linux-dtb's DTB, then
+# removes them.
 set -euo pipefail
 # shellcheck source=tools/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../tools/lib.sh"
 name=orangepi5pro-vendor-drivers
+gpu=$(sed -n 's/^GPU := //p' "$here/Makefile")
 board_dt=rk3588s-orangepi-5-pro
 
 # merged_nodes <dtb>: each node of tests/merged-dt.txt that differs, and each `order` line
@@ -38,8 +39,8 @@ merged_nodes() {
 	return "$bad"
 }
 
-# builtins <kernel>: each module dkms/modprobe.conf blacklists that the kernel builds in,
-# where a blacklist does nothing, or that no Makefile in its headers builds; fails on one.
+# builtins <kernel>: each module the packages' modprobe.conf blacklist that the kernel builds
+# in, where a blacklist does nothing, or that no Makefile in its headers builds; fails on one.
 builtins() {
 	local src=/usr/src/linux-headers-$1 m re sym bad=0
 	while read -r m; do
@@ -52,7 +53,7 @@ builtins() {
 			bad=1
 			echo "  $m: built in ($sym=y), so the blacklist does nothing"
 		fi
-	done < <(sed -n 's/^blacklist //p' "$here/dkms/modprobe.conf")
+	done < <(sed -n 's/^blacklist //p' "$here/dkms/modprobe.conf" "$here/dkms/gpu/modprobe.conf")
 	return "$bad"
 }
 
@@ -128,7 +129,7 @@ done
 mkdir -p /boot
 printf 'verbosity=1\nuser_overlays=other\n' > /boot/armbianEnv.txt
 v=$("$here/tools/version.sh")
-make -s -C "$here" deb OUT="$out" VERSION="$v" > /dev/null
+make -s -C "$here" deb deb-gpu OUT="$out" VERSION="$v" > /dev/null
 ours=$out/${name}_${v}_all.deb
 apt-get install -y -qq "$ours" > "$check/install.log" 2>&1 || { cat "$check/install.log" >&2; exit 1; }
 echo "${ours##*/}: installed"
@@ -137,6 +138,10 @@ grep -q "reboot to apply" "$check/install.log" || { status=1; echo "install: no 
 apt-get install -y -qq --reinstall "$ours" > "$check/reinstall.log" 2>&1 ||
 	{ cat "$check/reinstall.log" >&2; exit 1; }
 ! grep -q "reboot to apply" "$check/reinstall.log" || { status=1; echo "reinstall: a reboot notice"; }
+gpu_deb=$out/${name}-gpu_${v}_all.deb
+apt-get install -y -qq "$gpu_deb" > "$check/install-gpu.log" 2>&1 || { cat "$check/install-gpu.log" >&2; exit 1; }
+echo "${gpu_deb##*/}: installed"
+grep -q "reboot to give the GPU to kbase" "$check/install-gpu.log" || { status=1; echo "install-gpu: no reboot notice"; }
 
 for kernel in "${kernels[@]}"; do
 	logs=$check/$kernel
@@ -150,7 +155,7 @@ for kernel in "${kernels[@]}"; do
 		echo "blacklisted modules: FAILED"
 		cat "$logs/builtins.log"
 	fi
-	for pkg in "${packages[@]}"; do
+	for pkg in "${packages[@]}" "$gpu"; do
 		make_log=/var/lib/dkms/$pkg/$v/build/make.log
 		# --force: the postinst may have built it for the newest kernel already.
 		if dkms build --force -m "$pkg" -v "$v" -k "$kernel" --kernelsourcedir "/usr/src/linux-headers-$kernel" \
@@ -203,14 +208,17 @@ done
 overlays=$(sed -n 's/^user_overlays=//p' /boot/armbianEnv.txt)
 [[ $overlays == "other ${board_dt}-mpp" ]] || { status=1; echo "user_overlays after install: $overlays"; }
 
-# Its prerm: DKMS forgets ours, user_overlays keeps only the other.
+# Their prerms: DKMS forgets ours, user_overlays keeps only the other. Removing the main
+# package removes the GPU package, which depends on it.
 apt-get remove -y -qq "$name" > "$check/remove.log" 2>&1 || { cat "$check/remove.log" >&2; status=1; }
+[[ $(dpkg-query -W -f '${Status}' "$name-gpu" 2> /dev/null) != *" installed" ]] ||
+	{ status=1; echo "$name-gpu: still installed after removing $name"; }
 overlays=$(sed -n 's/^user_overlays=//p' /boot/armbianEnv.txt)
 [[ $overlays == other ]] || { status=1; echo "user_overlays after removal: $overlays"; }
-if grep -qE "^($(IFS='|'; echo "${packages[*]}"))/" <<< "$(dkms status)"; then
+if grep -qE "^($(IFS='|'; echo "${packages[*]}|$gpu"))/" <<< "$(dkms status)"; then
 	status=1
 	echo "$name: still in DKMS after removal"
 fi
 
-give_back "$check" "$out"/dtbo "$out/${name}_"*.deb
+give_back "$check" "$out"/dtbo "$out"/src-gpu "$out/${name}"{,-gpu}_*.deb
 exit "$status"

@@ -1,0 +1,11 @@
+Package: orangepi5pro-vendor-drivers-gpu
+Version: @VERSION@
+Architecture: all
+Section: kernel
+Priority: optional
+Maintainer: orangepi5pro-vendor-drivers
+Depends: orangepi5pro-vendor-drivers (= @VERSION@)
+Description: Arm's Mali GPU driver (kbase) for the Orange Pi 5 Pro, in place of panthor
+ Rockchip's kbase as a DKMS module, a udev rule for the video group, a blacklist for
+ panthor, and an OpenCL ICD file for Immich's container. With libmali, Immich tone maps
+ HDR on the GPU. Mesa has no GPU driver while it's installed.

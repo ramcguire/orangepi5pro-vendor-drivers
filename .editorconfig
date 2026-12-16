@@ -37,8 +37,12 @@ indent_size = unset
 
 # Shell without a .sh name: the maintainer scripts, the check and its hook. control continues
 # lines with one space.
-[{dkms/debian/{preinst,postinst,prerm},dkms/check.in,dkms/kernel-hook}]
+[{dkms/debian/{preinst,postinst,prerm},dkms/gpu/debian/{postinst,prerm},dkms/check.in,dkms/kernel-hook}]
 indent_style = tab
 
-[dkms/debian/control]
+[{dkms/debian/control,dkms/gpu/debian/control}]
 indent_size = unset
+
+# Git writes it with tabs.
+[.gitmodules]
+indent_style = tab

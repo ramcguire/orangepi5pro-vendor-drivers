@@ -13,6 +13,12 @@
 # one DKMS didn't build, as it is.
 version=@VERSION@
 packages="@PACKAGES@"
+# The GPU package (orangepi5pro-vendor-drivers-gpu) adds kbase, in panthor's place, once its
+# postinst has run or is running: it builds kbase, and apt can configure ours first.
+gpu=
+case $(dpkg-query -W -f '${db:Status-Status}' orangepi5pro-vendor-drivers-gpu 2> /dev/null) in
+installed | half-configured) gpu=1 packages="$packages valhall-kbase" ;;
+esac
 modules=$(echo "$packages" | tr - _)
 motd=/run/motd.d/orangepi5pro-vendor-drivers
 
@@ -115,6 +121,14 @@ $mod: $running is loaded, $disk installed: reboot."
 	node /dev/rknpu render
 	# The udev rule opens heaps by name: a renamed system heap would leave the NPU to root.
 	node /dev/dma_heap/system render
+	if [ -n "$gpu" ]; then
+		cores mali gpu 1
+		node /dev/mali0 video
+		# Proprietary, so not ours to ship; without it Immich tone maps on the CPU. Immich
+		# mounts this file, and our mali.icd names it.
+		[ -f /usr/lib/aarch64-linux-gnu/libmali.so.1 ] || problems="$problems
+no libmali (/usr/lib/aarch64-linux-gnu/libmali.so.1): Immich can't use the GPU, see the README."
+	fi
 	# Jellyfin's MPP (in Immich too) allocates from card0, by that name. panthor, the GPU's
 	# driver, can't allocate for it.
 	card=$(readlink -f /sys/class/drm/card0/device/driver 2> /dev/null)

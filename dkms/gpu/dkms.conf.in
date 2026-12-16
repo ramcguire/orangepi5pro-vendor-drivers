@@ -1,0 +1,13 @@
+PACKAGE_NAME="@PACKAGE@"
+PACKAGE_VERSION="@VERSION@"
+# The submodule's own Makefile: it passes kbase's configuration to Kbuild.
+MAKE[0]="make -j$(nproc) all KERNEL_SRC=${kernel_source_dir}"
+CLEAN="make clean"
+BUILT_MODULE_NAME[0]="valhall_kbase"
+BUILT_MODULE_LOCATION[0]="drivers/gpu/arm/valhall/"
+DEST_MODULE_LOCATION[0]="/updates/dkms"
+BUILD_EXCLUSIVE_ARCH="^aarch64$"
+BUILD_EXCLUSIVE_KERNEL="-rockchip64$"
+AUTOINSTALL="yes"
+# As the other packages: skip a kernel whose headers aren't configured yet.
+[ -x "/lib/modules/$kernelver/build/scripts/mod/modpost" ] || BUILD_EXCLUSIVE_KERNEL='^$'

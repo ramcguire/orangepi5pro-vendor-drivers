@@ -1,0 +1,2 @@
+# libmali's OpenCL, as Immich's tone mapping uses it. kbase itself makes it 0666.
+SUBSYSTEM=="misc", KERNEL=="mali0", GROUP="video", MODE="0660"

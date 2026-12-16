@@ -18,7 +18,28 @@ Kernel updates rebuild the modules. If something is wrong at boot, the login mes
 
 ## Immich
 
-Follow [Immich's hardware transcoding guide](https://docs.immich.app/features/hardware-transcoding) with `rkmpp`. H.264, HEVC and VP9 are decoded and encoded in hardware. AV1, MPEG-4 and 10-bit video of 720p or less are decoded in software, and HDR is tone mapped on the CPU.
+Follow [Immich's hardware transcoding guide](https://docs.immich.app/features/hardware-transcoding) with `rkmpp`. H.264, HEVC and VP9 are decoded and encoded in hardware. AV1, MPEG-4 and 10-bit video of 720p or less are decoded in software, and HDR is tone mapped on the CPU, or [the GPU](#hdr-tone-mapping-on-the-gpu).
+
+### HDR tone mapping on the GPU
+
+Optional: Arm's Mali driver (kbase) in place of panthor, so that Immich tone maps HDR with OpenCL. That's about twice as fast as on the CPU, on a quarter of the CPU time (4K HDR10 to 1080p: 80 fps on 0.8 of a core, against 42 fps on 3.5). It needs Arm's proprietary `libmali`, and while it's installed Mesa has no GPU driver, so no desktop acceleration.
+
+```sh
+curl -fLO https://github.com/ramcguire/orangepi5pro-vendor-drivers/releases/latest/download/orangepi5pro-vendor-drivers-gpu.deb
+curl -fLO https://github.com/tsukumijima/libmali-rockchip/releases/download/v1.9-1-20260312-bd33ee2/libmali-valhall-g610-g13p0-gbm_1.9-1_arm64.deb
+sudo apt install ./orangepi5pro-vendor-drivers-gpu.deb ./libmali-valhall-g610-g13p0-gbm_1.9-1_arm64.deb
+sudo reboot
+```
+
+Then in Immich's `hwaccel.transcoding.yml`, uncomment the three lines under `rkmpp` that Immich's guide names, and change the `/etc/OpenCL` one to the package's: `libmali`'s own names a library Immich doesn't mount.
+
+```yaml
+      - /dev/mali0:/dev/mali0
+      - /usr/share/orangepi5pro-vendor-drivers-gpu/OpenCL:/etc/OpenCL:ro
+      - /usr/lib/aarch64-linux-gnu/libmali.so.1:/usr/lib/aarch64-linux-gnu/libmali.so.1:ro
+```
+
+The driver is [our fork](https://github.com/ramcguire/mali-dkms) of [ginkage/mali-dkms](https://github.com/ginkage/mali-dkms), Rockchip's kbase for mainline kernels. `apt remove orangepi5pro-vendor-drivers-gpu` and a reboot give the GPU back to panthor.
 
 ## Limits
 

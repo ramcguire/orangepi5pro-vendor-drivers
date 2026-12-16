@@ -1,0 +1,4 @@
+[submodule "drivers/mali"]
+	path = drivers/mali
+	url = https://github.com/ramcguire/mali-dkms.git
+	branch = rk3588-6.18

@@ -21,6 +21,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # drivers/mali, for the GPU package.
+          submodules: true
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
 
@@ -28,7 +31,7 @@ jobs:
       - name: U-Boot
         run: mise run uboot
 
-      # Versioned from the tag.
+      # Both packages, versioned from the tag.
       - name: DKMS package
         env:
           GIT_DESCRIBE: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
@@ -39,6 +42,7 @@ jobs:
         run: |
           cd out
           cp orangepi5pro-vendor-drivers_*.deb orangepi5pro-vendor-drivers.deb
+          cp orangepi5pro-vendor-drivers-gpu_*.deb orangepi5pro-vendor-drivers-gpu.deb
           sha256sum linux-u-boot-*.deb orangepi5pro-vendor-drivers*.deb > SHA256SUMS
           cat SHA256SUMS
 

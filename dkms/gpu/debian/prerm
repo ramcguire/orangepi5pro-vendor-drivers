@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+case "$1" in
+	remove | upgrade | deconfigure)
+		dkms remove -m @PACKAGE@ -v @VERSION@ --all || true
+		;;
+esac
+[ "$1" != remove ] || echo "reboot to give the GPU back to panthor"

@@ -53,8 +53,8 @@ description = "Build Armbian's U-Boot package with our patches into out/ (Armbia
 run = "{{vars.armbian}} {{vars.builder}} uboot/build.sh"
 
 [tasks.deb]
-description = "The DKMS package (make deb) into out/"
-run = "{{vars.armbian}} {{vars.builder}} -c \"make deb && chown -R --reference=. out/src out/dtbo out/*.deb\""
+description = "The DKMS packages (make deb deb-gpu) into out/"
+run = "{{vars.armbian}} {{vars.builder}} -c \"make deb deb-gpu && chown -R --reference=. out/src out/src-gpu out/dtbo out/*.deb\""
 
 [tasks.dkms-check]
 description = "Install the package against Armbian's headers and DTB packages; arguments are package[=version]"

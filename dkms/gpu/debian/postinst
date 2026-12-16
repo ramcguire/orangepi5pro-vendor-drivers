@@ -1,0 +1,19 @@
+#!/bin/sh
+# DKMS builds kbase now, and for later kernels as their headers install. panthor has the GPU
+# until the next boot; an upgrade swaps a loaded kbase for the new build.
+set -e
+check=/usr/lib/orangepi5pro-vendor-drivers/check
+
+if [ "$1" = configure ]; then
+	/usr/lib/dkms/common.postinst @PACKAGE@ @VERSION@ "" "" "$2"
+	if udevadm control --reload-rules 2> /dev/null; then
+		udevadm trigger --subsystem-match=misc || true
+	fi
+	$check kernel "$(uname -r)"
+	if [ -d /sys/module/valhall_kbase ]; then
+		$check reload
+	else
+		echo "reboot to give the GPU to kbase"
+	fi
+	[ -f /usr/lib/aarch64-linux-gnu/libmali.so.1 ] || echo "no libmali (/usr/lib/aarch64-linux-gnu/libmali.so.1): see the README"
+fi
