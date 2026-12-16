@@ -56,6 +56,16 @@ static void expect(const char *what, int ret, int want_ok)
 	failures += !good;
 }
 
+/* A refusal, with this errno. */
+static void expect_errno(const char *what, int ret, int want)
+{
+	int err = errno, good = ret < 0 && err == want;
+
+	printf("%s %s: %s (want %s)\n", good ? "PASS" : "FAIL", what,
+	       ret < 0 ? strerror(err) : "ok", strerror(want));
+	failures += !good;
+}
+
 /* A field of /proc/meminfo, in kB. */
 static long meminfo_kb(const char *field)
 {
@@ -193,7 +203,7 @@ int main(void)
 	expect("create a request in A", ioctl(a, REQUEST_CREATE, &two.id), 1);
 	expect("  configure two tasks", ioctl(a, REQUEST_CONFIG, &two), 1);
 	memcpy(tasks + RGA_REQ_BYTES + ROP_MASK_ADDR, &mask, sizeof(mask));
-	expect("8 give one a ROP mask address without CAP_SYS_RAWIO", ioctl(a, REQUEST_CONFIG, &two), 0);
+	expect_errno("8 give one a ROP mask address without CAP_SYS_RAWIO", ioctl(a, REQUEST_CONFIG, &two), EPERM);
 	memset(tasks, 0, sizeof(tasks));
 
 	/* Only configured: submitted to an unfixed driver, it would read physical memory. */
@@ -204,7 +214,7 @@ int main(void)
 	memcpy(tasks + RGA_REQ_BYTES + SRC_V_ADDR, &address, sizeof(address));
 	expect("  configure a handle, with v_addr junk as librga leaves it", ioctl(a, REQUEST_CONFIG, &two), 1);
 	memcpy(tasks + RGA_REQ_BYTES + SRC_YRGB_ADDR, &address, sizeof(address));
-	expect("9 give an address as a handle", ioctl(a, REQUEST_CONFIG, &two), 0);
+	expect_errno("9 give an address as a handle", ioctl(a, REQUEST_CONFIG, &two), EINVAL);
 
 	/* Submitted, it would have the driver read through a missing buffer. */
 	uint32_t nv12 = 0xa, yuv420p = 0xb;
@@ -216,7 +226,7 @@ int main(void)
 	memcpy(tasks + RGA_REQ_BYTES + SRC_FORMAT, &nv12, sizeof(nv12));
 	expect("  configure two handles for NV12", ioctl(a, REQUEST_CONFIG, &two), 1);
 	memcpy(tasks + RGA_REQ_BYTES + SRC_FORMAT, &yuv420p, sizeof(yuv420p));
-	expect("10 give a three-plane format only two", ioctl(a, REQUEST_CONFIG, &two), 0);
+	expect_errno("10 give a three-plane format only two", ioctl(a, REQUEST_CONFIG, &two), EINVAL);
 	expect("  A cancels it", ioctl(a, REQUEST_CANCEL, &two.id), 1);
 
 	refused_jobs(a, heap, "11 submit jobs with no such destination", 0);

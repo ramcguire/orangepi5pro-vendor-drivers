@@ -485,8 +485,8 @@ static long rga_ioctl_request_submit(unsigned long arg, bool run_enbale,
 	request = rga_request_config(&user_request, session, false);
 	if (IS_ERR_OR_NULL(request)) {
 		rga_err("request[%d] config failed!\n", user_request.id);
-		/* opi5: -EBUSY for a running request */
-		return request == ERR_PTR(-EBUSY) ? -EBUSY : -EFAULT;
+		/* opi5: the reason, e.g. -EBUSY for a running request, -EPERM or -EINVAL */
+		return request ? PTR_ERR(request) : -EFAULT;
 	}
 
 	if (run_enbale) {
@@ -588,7 +588,8 @@ static long rga_ioctl_blit(unsigned long arg, uint32_t cmd, struct rga_session *
 	request = rga_request_config(&user_request, session, true);
 	if (IS_ERR(request)) {
 		rga_err("ID[%d]: config failed!\n", user_request.id);
-		ret = -EFAULT;
+		/* opi5: the reason, not always -EFAULT */
+		ret = PTR_ERR(request);
 		goto err_free_request_by_id;
 	}
 
