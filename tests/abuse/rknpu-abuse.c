@@ -97,6 +97,43 @@ static void timed(int npu, struct submit *submit, const char *what, int want_err
 	failures += !good;
 }
 
+/* A buffer the driver allocates: an fd to mmap, zeroed, a handle (no address), and freed by
+ * whichever of the fd and MEM_DESTROY goes last. */
+static void allocated(int npu)
+{
+	struct mem_create create = { .size = 65536, .flags = 2 /* cacheable */ };
+	struct mem_sync sync = { .flags = 3, .size = 65536 };
+	struct mem_destroy destroy = { 0 };
+	unsigned char *p, zero = 0;
+	int i;
+
+	expect("1b MEM_CREATE without a dma-buf, 64 KiB", ioctl(npu, CREATE, &create), 0);
+	errno = EINVAL;
+	expect("  ...returns a close-on-exec fd", fcntl((int)create.handle, F_GETFD) == FD_CLOEXEC ? 0 : -1,
+	       0);
+	expect("  ...and a handle, not a kernel address",
+	       create.obj_addr && create.obj_addr < 1ULL << 32 ? 0 : -1, 0);
+	p = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_SHARED, (int)create.handle, 0);
+	expect("  mmap the fd", p == MAP_FAILED ? -1 : 0, 0);
+	if (p == MAP_FAILED)
+		return;
+	for (i = 0; i < 65536; i++)
+		zero |= p[i];
+	errno = EINVAL;
+	expect("  ...zeroed", zero ? -1 : 0, 0);
+	memset(p, 0xa5, 65536);
+	sync.obj_addr = create.obj_addr;
+	expect("1c MEM_SYNC both ways on it", ioctl(npu, SYNC, &sync), 0);
+	close((int)create.handle);
+	expect("1d MEM_SYNC after closing its fd", ioctl(npu, SYNC, &sync), 0);
+	destroy.obj_addr = create.obj_addr;
+	expect("1e MEM_DESTROY it", ioctl(npu, DESTROY, &destroy), 0);
+	errno = EINVAL;
+	expect("  ...still mapped, with what was written", p[0] == 0xa5 && p[65535] == 0xa5 ? 0 : -1, 0);
+	munmap(p, 65536);
+	expect("1f MEM_SYNC after both are gone", ioctl(npu, SYNC, &sync), EINVAL);
+}
+
 int main(void)
 {
 	int npu = open("/dev/rknpu", O_RDWR), other = open("/dev/rknpu", O_RDWR), buf_fd = -1;
@@ -116,7 +153,11 @@ int main(void)
 		perror("/dev/rknpu");
 		return 2;
 	}
-	expect("1 MEM_CREATE without a dma-buf (1 TiB)", ioctl(npu, CREATE, &create), EOPNOTSUPP);
+	/* Without a dma-buf the driver allocates one, as librknnrt before 2.3.2 asks. */
+	expect("1 MEM_CREATE without a dma-buf, 1 TiB", ioctl(npu, CREATE, &create), ENOMEM);
+	create.size = 0;
+	expect("1a MEM_CREATE without a dma-buf, 0 bytes", ioctl(npu, CREATE, &create), EINVAL);
+	allocated(npu);
 	expect("2 MEM_SYNC on a wild obj_addr", ioctl(npu, SYNC, &sync), EINVAL);
 	expect("3 MEM_DESTROY on a wild obj_addr", ioctl(npu, DESTROY, &destroy), 0);
 	expect("4 SUBMIT with a wild task_obj_addr", ioctl(npu, SUBMIT, &submit), EINVAL);

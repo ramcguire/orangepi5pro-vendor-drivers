@@ -58,4 +58,7 @@ struct rknpu_mem_object *rknpu_mem_get(struct rknpu_device *rknpu_dev,
 				       __u64 obj_addr);
 void rknpu_mem_put(struct rknpu_mem_object *obj);
 
+/* A dma-buf of zeroed, cacheable pages, for a client that has the driver allocate. */
+struct dma_buf *rknpu_dmabuf_alloc(size_t size);
+
 #endif

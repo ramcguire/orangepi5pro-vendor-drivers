@@ -97,6 +97,14 @@ npu() {
 	done
 	for mask in "${pids[@]}"; do wait "$mask" || ok=; done
 	if [[ -n $ok ]]; then pass "3 clients at once"; else fail "3 clients at once: see log/npu-client-*.log"; fi
+	# Immich's ML image has 2.3.0, which has the driver allocate its buffers.
+	if [[ ! -f $rknn/2.3.0/librknnrt.so ]]; then
+		skip "inference with librknnrt 2.3.0: no $rknn/2.3.0/librknnrt.so"
+	elif LD_LIBRARY_PATH=$rknn/2.3.0 infer npu-2.3.0 7 200 && grep -q '^api=2\.3\.0' log/npu-2.3.0.log; then
+		pass "inference with librknnrt 2.3.0: $(sed -n 's/^ips=//p' log/npu-2.3.0.log)/s"
+	else
+		fail "inference with librknnrt 2.3.0: see log/npu-2.3.0.log"
+	fi
 }
 
 # The NPU powers off a few seconds after its last job.

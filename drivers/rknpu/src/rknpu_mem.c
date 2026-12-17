@@ -5,12 +5,14 @@
  * librknnrt 2.3.x in DMA_HEAP mode allocates its buffers (model weights, task
  * and command buffers, tensors) from /dev/dma_heap/system, and passes each fd
  * to RKNPU_MEM_CREATE in args.handle. The driver maps it into the NPU's IOMMU,
- * and vmaps it, as the submit path reads the task descriptors.
+ * and vmaps it, as the submit path reads the task descriptors. Older ones have
+ * the driver allocate (rknpu_dmabuf.c), and get an fd back.
  */
 
 #include <linux/dma-buf.h>
 #include <linux/dma-mapping.h>
 #include <linux/errno.h>
+#include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/iosys-map.h>
 #include <linux/kref.h>
@@ -36,26 +38,19 @@ struct rknpu_mem_buf {
 	struct kref		 ref;
 };
 
+/* Takes the caller's reference to dmabuf, kept or put. */
 static int rknpu_mem_import(struct rknpu_device *rknpu_dev,
 			    struct rknpu_session *session,
-			    struct rknpu_mem_create *args)
+			    struct rknpu_mem_create *args,
+			    struct dma_buf *dmabuf)
 {
 	struct rknpu_mem_buf *buf;
-	struct dma_buf *dmabuf;
 	struct dma_buf_attachment *attach;
 	struct sg_table *sgt;
 	struct scatterlist *sg;
 	dma_addr_t expected;
 	unsigned int i;
 	int ret;
-
-	dmabuf = dma_buf_get((int)args->handle);
-	if (IS_ERR(dmabuf)) {
-		LOG_DEV_ERROR(rknpu_dev->dev,
-			      "mem_import: dma_buf_get(%u) failed: %ld\n",
-			      args->handle, PTR_ERR(dmabuf));
-		return PTR_ERR(dmabuf);
-	}
 
 	buf = kzalloc(sizeof(*buf), GFP_KERNEL);
 	if (!buf) {
@@ -204,7 +199,8 @@ int rknpu_mem_create_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 			   unsigned int cmd, unsigned long data)
 {
 	struct rknpu_mem_create args;
-	int ret;
+	struct dma_buf *dmabuf;
+	int fd, ret;
 
 	if (copy_from_user(&args, (void __user *)data, sizeof(args)))
 		return -EFAULT;
@@ -214,21 +210,62 @@ int rknpu_mem_create_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 		      args.handle, args.flags, args.size, args.sram_size,
 		      args.iommu_domain_id, args.core_mask);
 
-	/* opi5: imports only; librknnrt 2.3.2 never asks the driver to allocate. */
-	if (!args.handle) {
-		dev_warn_once(rknpu_dev->dev,
-			      "mem_create: driver-allocated buffers are disabled; import a dma-buf instead\n");
-		return -EOPNOTSUPP;
+	if (args.handle) {
+		dmabuf = dma_buf_get((int)args.handle);
+		if (IS_ERR(dmabuf)) {
+			LOG_DEV_ERROR(rknpu_dev->dev,
+				      "mem_import: dma_buf_get(%u) failed: %ld\n",
+				      args.handle, PTR_ERR(dmabuf));
+			return PTR_ERR(dmabuf);
+		}
+		ret = rknpu_mem_import(rknpu_dev, file->private_data, &args,
+				       dmabuf);
+		if (ret)
+			return ret;
+		if (copy_to_user((void __user *)data, &args, sizeof(args)))
+			return -EFAULT;
+		return 0;
 	}
 
-	ret = rknpu_mem_import(rknpu_dev, file->private_data, &args);
+	/*
+	 * opi5: librknnrt before 2.3.2 has the driver allocate, and mmaps the
+	 * fd returned in handle. It's imported like any other: the client still
+	 * sees a handle, not an address.
+	 */
+	dmabuf = rknpu_dmabuf_alloc(args.size);
+	if (IS_ERR(dmabuf)) {
+		LOG_DEV_ERROR(rknpu_dev->dev,
+			      "mem_create: allocating %llu bytes failed: %ld\n",
+			      args.size, PTR_ERR(dmabuf));
+		return PTR_ERR(dmabuf);
+	}
+
+	fd = get_unused_fd_flags(O_CLOEXEC);
+	if (fd < 0) {
+		dma_buf_put(dmabuf);
+		return fd;
+	}
+
+	/* One reference for the import, one for the fd. */
+	get_dma_buf(dmabuf);
+	ret = rknpu_mem_import(rknpu_dev, file->private_data, &args, dmabuf);
 	if (ret)
-		return ret;
+		goto err_fd;
 
-	if (copy_to_user((void __user *)data, &args, sizeof(args)))
-		return -EFAULT;
+	args.handle = fd;
+	if (copy_to_user((void __user *)data, &args, sizeof(args))) {
+		/* The import stays on the session until it's destroyed or closed. */
+		ret = -EFAULT;
+		goto err_fd;
+	}
 
+	fd_install(fd, dmabuf->file);
 	return 0;
+
+err_fd:
+	put_unused_fd(fd);
+	dma_buf_put(dmabuf);
+	return ret;
 }
 
 int rknpu_mem_destroy_ioctl(struct rknpu_device *rknpu_dev, struct file *file,

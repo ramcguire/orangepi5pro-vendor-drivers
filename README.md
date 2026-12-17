@@ -57,7 +57,7 @@ The driver is [our fork](https://github.com/ramcguire/mali-dkms) of [ginkage/mal
 ## Limits
 
 - Programs with access to these devices are trusted: the hardware can be made to read and write other clients' buffers.
-- Use librknnrt 2.3.2. Version 2.3.0, which Immich's `rknn` machine learning image has, can freeze the board.
+- Prefer librknnrt 2.3.2. Version 2.3.0, which Immich's `rknn` machine learning image has, froze the board with earlier builds of the driver. It works now, but has only passed a 41-minute soak.
 - Don't suspend: Armbian 6.18 hangs on resume on this board, with or without these drivers.
 
 ## U-Boot
