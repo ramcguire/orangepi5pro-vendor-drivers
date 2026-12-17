@@ -2442,9 +2442,19 @@ static void rga2_soft_reset(struct rga_scheduler_t *scheduler)
 			rga_get_core_name(scheduler->core), scheduler->core);
 }
 
+static void rga2_clear_intr(struct rga_scheduler_t *scheduler)
+{
+	rga_write(rga_read(RGA2_INT, scheduler) |
+		  (m_RGA2_INT_ERROR_CLEAR_MASK |
+		   m_RGA2_INT_ALL_CMD_DONE_INT_CLEAR | m_RGA2_INT_NOW_CMD_DONE_INT_CLEAR |
+		   m_RGA2_INT_LINE_RD_CLEAR | m_RGA2_INT_LINE_WR_CLEAR),
+		  RGA2_INT, scheduler);
+}
+
 static void rga2_soft_reset_print(struct rga_scheduler_t *scheduler)
 {
 	rga2_soft_reset(scheduler);
+	rga2_clear_intr(scheduler);
 	rga_log("%s[%#x] soft reset complete.\n",
 		rga_get_core_name(scheduler->core), scheduler->core);
 }
@@ -2654,15 +2664,10 @@ static int rga2_init_reg(struct rga_job *job)
 static void rga2_dump_read_back_sys_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
 	int i;
-	unsigned long flags;
 	uint32_t sys_reg[RGA2_SYS_REG_SIZE] = {0};
-
-	spin_lock_irqsave(&scheduler->irq_lock, flags);
 
 	for (i = 0; i < ARRAY_SIZE(sys_reg); i++)
 		sys_reg[i] = rga_read(RGA2_SYS_REG_BASE + i * 4, scheduler);
-
-	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
 	rga_job_log(job, "SYS_READ_BACK_REG\n");
 	for (i = 0; i < ARRAY_SIZE(sys_reg) / 4; i++)
@@ -2675,15 +2680,10 @@ static void rga2_dump_read_back_sys_reg(struct rga_job *job, struct rga_schedule
 static void rga2_dump_read_back_csc_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
 	int i;
-	unsigned long flags;
 	uint32_t csc_reg[RGA2_CSC_REG_SIZE] = {0};
-
-	spin_lock_irqsave(&scheduler->irq_lock, flags);
 
 	for (i = 0; i < ARRAY_SIZE(csc_reg); i++)
 		csc_reg[i] = rga_read(RGA2_CSC_REG_BASE + i * 4, scheduler);
-
-	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
 	rga_job_log(job, "CSC_READ_BACK_REG\n");
 	for (i = 0; i < ARRAY_SIZE(csc_reg) / 4; i++)
@@ -2696,15 +2696,10 @@ static void rga2_dump_read_back_csc_reg(struct rga_job *job, struct rga_schedule
 static void rga2_dump_read_back_cmd_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
 	int i;
-	unsigned long flags;
 	uint32_t cmd_reg[RGA2_CMD_REG_SIZE] = {0};
-
-	spin_lock_irqsave(&scheduler->irq_lock, flags);
 
 	for (i = 0; i < ARRAY_SIZE(cmd_reg); i++)
 		cmd_reg[i] = rga_read(RGA2_CMD_REG_BASE + i * 4, scheduler);
-
-	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
 	rga_job_log(job, "CMD_READ_BACK_REG\n");
 	for (i = 0; i < ARRAY_SIZE(cmd_reg) / 4; i++)
@@ -2782,7 +2777,6 @@ static int rga2_set_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 	int i;
 	uint32_t sys_ctrl;
 	uint32_t *cmd;
-	unsigned long flags;
 	ktime_t now = ktime_get();
 
 	cmd = job->cmd_buf->vaddr;
@@ -2798,8 +2792,6 @@ static int rga2_set_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 				cmd[0 + i * 4], cmd[1 + i * 4],
 				cmd[2 + i * 4], cmd[3 + i * 4]);
 	}
-
-	spin_lock_irqsave(&scheduler->irq_lock, flags);
 
 	/* sys_reg init */
 	sys_ctrl = m_RGA2_SYS_CTRL_AUTO_CKG;
@@ -2832,8 +2824,6 @@ static int rga2_set_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 	rga_write(sys_ctrl, RGA2_SYS_CTRL, scheduler);
 	rga_write(rga_read(RGA2_CMD_CTRL, scheduler) | m_RGA2_CMD_CTRL_CMD_LINE_ST_P,
 		  RGA2_CMD_CTRL, scheduler);
-
-	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
 	if (DEBUGGER_EN(TIME))
 		rga_job_log(job, "set register cost time %lld us\n",
@@ -2901,15 +2891,6 @@ static int rga2_read_status(struct rga_job *job, struct rga_scheduler_t *schedul
 	job->work_cycle = rga_read(RGA2_WORK_CNT, scheduler);
 
 	return 0;
-}
-
-static void rga2_clear_intr(struct rga_scheduler_t *scheduler)
-{
-	rga_write(rga_read(RGA2_INT, scheduler) |
-		  (m_RGA2_INT_ERROR_CLEAR_MASK |
-		   m_RGA2_INT_ALL_CMD_DONE_INT_CLEAR | m_RGA2_INT_NOW_CMD_DONE_INT_CLEAR |
-		   m_RGA2_INT_LINE_RD_CLEAR | m_RGA2_INT_LINE_WR_CLEAR),
-		  RGA2_INT, scheduler);
 }
 
 static int rga2_irq(struct rga_scheduler_t *scheduler)

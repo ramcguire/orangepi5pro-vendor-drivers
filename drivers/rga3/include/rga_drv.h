@@ -113,12 +113,6 @@ enum iommu_dma_cookie_type {
 	IOMMU_DMA_MSI_COOKIE,
 };
 
-enum rga_scheduler_status {
-	RGA_SCHEDULER_IDLE = 0,
-	RGA_SCHEDULER_WORKING,
-	RGA_SCHEDULER_ABORT,
-};
-
 enum rga_job_state {
 	RGA_JOB_STATE_PENDING = 0,
 	RGA_JOB_STATE_PREPARE,
@@ -356,11 +350,16 @@ struct rga_scheduler_t {
 	struct clk_bulk_data *clks;
 	int num_clks;
 
-	enum rga_scheduler_status status;
+	/* Under irq_lock: the registers may be touched only while it isn't 0. */
 	int pd_refcount;
 
+	/*
+	 * A started job (hw_execute set) holds a power reference. Whoever clears
+	 * running_job, under irq_lock, owns the job and that reference.
+	 */
 	struct rga_job *running_job;
 	struct list_head todo_list;
+	struct work_struct next_work;
 	spinlock_t irq_lock;
 	wait_queue_head_t job_done_wq;
 

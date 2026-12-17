@@ -87,8 +87,6 @@ int rga_power_enable(struct rga_scheduler_t *scheduler)
 	spin_lock_irqsave(&scheduler->irq_lock, flags);
 
 	scheduler->pd_refcount++;
-	if (scheduler->status == RGA_SCHEDULER_IDLE)
-		scheduler->status = RGA_SCHEDULER_WORKING;
 
 	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
@@ -107,16 +105,13 @@ int rga_power_disable(struct rga_scheduler_t *scheduler)
 
 	spin_lock_irqsave(&scheduler->irq_lock, flags);
 
-	if (scheduler->status == RGA_SCHEDULER_IDLE ||
-	    scheduler->pd_refcount == 0) {
+	if (scheduler->pd_refcount == 0) {
 		spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 		WARN(true, "%s already idle!\n", dev_driver_string(scheduler->dev));
 		return -1;
 	}
 
 	scheduler->pd_refcount--;
-	if (scheduler->pd_refcount == 0)
-		scheduler->status = RGA_SCHEDULER_IDLE;
 
 	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
@@ -833,6 +828,15 @@ static irqreturn_t rga_irq_handler(int irq, void *data)
 
 	spin_lock(&scheduler->irq_lock);
 
+	/*
+	 * Reading an unpowered core can hang the board. The IOMMU shares the line, and
+	 * an abort can power the core off while its interrupt waits for the lock.
+	 */
+	if (scheduler->pd_refcount == 0) {
+		spin_unlock(&scheduler->irq_lock);
+		return IRQ_NONE;
+	}
+
 	if (scheduler->ops->irq) {
 		irq_ret = scheduler->ops->irq(scheduler);
 		if (irq_ret == IRQ_HANDLED) {
@@ -992,6 +996,7 @@ static int init_scheduler(struct rga_scheduler_t *scheduler,
 
 	spin_lock_init(&scheduler->irq_lock);
 	INIT_LIST_HEAD(&scheduler->todo_list);
+	INIT_WORK(&scheduler->next_work, rga_job_next_work);
 	init_waitqueue_head(&scheduler->job_done_wq);
 
 	return 0;
@@ -1150,8 +1155,10 @@ static void rga_drv_remove(struct platform_device *pdev)
 	rga_drvdata->shutdown = true;
 
 	scheduler = (struct rga_scheduler_t *)platform_get_drvdata(pdev);
-	if (scheduler)
+	if (scheduler) {
 		rga_request_scheduler_shutdown(scheduler);
+		cancel_work_sync(&scheduler->next_work);
+	}
 
 	device_init_wakeup(&pdev->dev, false);
 	pm_runtime_disable(&pdev->dev);
@@ -1283,7 +1290,18 @@ err_free_drvdata:
 
 static void __exit rga_exit(void)
 {
-	int i;
+	int i, tries;
+
+	/* Jobs of processes that have exited may still be running. */
+	for (i = 0; i < rga_drvdata->num_of_scheduler; i++) {
+		struct rga_scheduler_t *scheduler = rga_drvdata->scheduler[i];
+
+		for (tries = 0; READ_ONCE(scheduler->running_job) && tries < 100; tries++)
+			msleep(10);
+		rga_request_scheduler_shutdown(scheduler);
+		synchronize_irq(scheduler->irq);
+		cancel_work_sync(&scheduler->next_work);
+	}
 
 	rga_fence_context_remove(&rga_drvdata->fence_ctx);
 

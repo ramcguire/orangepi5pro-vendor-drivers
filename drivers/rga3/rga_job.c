@@ -18,6 +18,8 @@ static void rga_job_free(struct rga_job *job)
 	if (job->cmd_buf)
 		rga_dma_buf_pool_free(job->scheduler->cmd_buf_pool, job->cmd_buf);
 
+	if (job->session)
+		rga_session_put(job->session);
 	kfree(job);
 }
 
@@ -134,8 +136,10 @@ static struct rga_job *rga_job_alloc(struct rga_req *rga_command_base)
 	return job;
 }
 
+/* Returns -ECANCELED if the job was aborted before it started. */
 static int rga_job_run(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
+	unsigned long flags;
 	int ret = 0;
 
 	/* enable power */
@@ -145,21 +149,43 @@ static int rga_job_run(struct rga_job *job, struct rga_scheduler_t *scheduler)
 		return ret;
 	}
 
-	ret = scheduler->ops->set_reg(job, scheduler);
-	if (ret < 0) {
-		rga_job_err(job, "set reg failed");
-		rga_power_disable(scheduler);
-		return ret;
+	spin_lock_irqsave(&scheduler->irq_lock, flags);
+
+	if (scheduler->running_job != job) {
+		ret = -ECANCELED;
+	} else {
+		ret = scheduler->ops->set_reg(job, scheduler);
+		if (ret == 0)
+			set_bit(RGA_JOB_STATE_RUNNING, &job->state);
 	}
 
-	set_bit(RGA_JOB_STATE_RUNNING, &job->state);
+	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
+
+	if (ret < 0)
+		rga_power_disable(scheduler);
 
 	return ret;
+}
+
+/*
+ * Take the running job off its core, with irq_lock held. The caller then owns
+ * the job, and if this returns true, a power reference.
+ */
+static bool rga_job_take_running(struct rga_scheduler_t *scheduler)
+{
+	bool started = scheduler->running_job->timestamp.hw_execute != 0;
+
+	scheduler->running_job = NULL;
+	if (started)
+		scheduler->ops->soft_reset(scheduler);
+
+	return started;
 }
 
 void rga_job_next(struct rga_scheduler_t *scheduler)
 {
 	int ret;
+	bool aborted;
 	struct rga_job *job = NULL;
 	unsigned long flags;
 
@@ -187,15 +213,17 @@ next_job:
 	ret = rga_job_run(job, scheduler);
 	/* If some error before hw run */
 	if (ret < 0) {
-		rga_job_err(job, "some error on rga_job_run before hw start, %s(%d)\n",
-			__func__, __LINE__);
-
 		spin_lock_irqsave(&scheduler->irq_lock, flags);
-		scheduler->running_job = NULL;
+		aborted = scheduler->running_job != job;
+		if (!aborted)
+			scheduler->running_job = NULL;
 		spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
-		job->ret = ret;
-		rga_request_release_signal(scheduler, job);
+		if (!aborted) {
+			rga_job_err(job, "failed to start, ret = %d\n", ret);
+			job->ret = ret;
+			rga_request_release_signal(scheduler, job);
+		}
 
 		rga_job_put(job);
 
@@ -203,6 +231,12 @@ next_job:
 	}
 
 	rga_job_put(job);
+}
+
+/* For aborts, which can't call rga_job_next(): they may hold the request manager's lock. */
+void rga_job_next_work(struct work_struct *work)
+{
+	rga_job_next(container_of(work, struct rga_scheduler_t, next_work));
 }
 
 struct rga_job *rga_job_done(struct rga_scheduler_t *scheduler)
@@ -302,10 +336,7 @@ static void rga_job_scheduler_timeout_clean(struct rga_scheduler_t *scheduler)
 	job = scheduler->running_job;
 	if (ktime_ms_delta(ktime_get(), job->timestamp.hw_execute) >= RGA_JOB_TIMEOUT_DELAY) {
 		job->ret = rga_job_timeout_query_state(job, job->ret);
-
-		scheduler->running_job = NULL;
-		scheduler->status = RGA_SCHEDULER_ABORT;
-		scheduler->ops->soft_reset(scheduler);
+		rga_job_take_running(scheduler);
 
 		spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
@@ -313,6 +344,7 @@ static void rga_job_scheduler_timeout_clean(struct rga_scheduler_t *scheduler)
 		rga_request_release_signal(scheduler, job);
 
 		rga_power_disable(scheduler);
+		queue_work(system_highpri_wq, &scheduler->next_work);
 	} else {
 		spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 	}
@@ -402,6 +434,8 @@ int rga_job_commit(struct rga_req *rga_command_base, struct rga_request *request
 
 	job->use_batch_mode = request->use_batch_mode;
 	job->request_id = request->id;
+	/* The job can outlive its request and process. */
+	rga_session_get(request->session);
 	job->session = request->session;
 	job->mm = request->current_mm;
 
@@ -602,6 +636,7 @@ void rga_request_scheduler_shutdown(struct rga_scheduler_t *scheduler)
 {
 	struct rga_job *job, *job_q;
 	unsigned long flags;
+	bool started;
 
 	rga_power_enable(scheduler);
 
@@ -615,9 +650,7 @@ void rga_request_scheduler_shutdown(struct rga_scheduler_t *scheduler)
 			goto finish;
 		}
 
-		scheduler->running_job = NULL;
-		scheduler->status = RGA_SCHEDULER_ABORT;
-		scheduler->ops->soft_reset(scheduler);
+		started = rga_job_take_running(scheduler);
 
 		spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
@@ -626,12 +659,8 @@ void rga_request_scheduler_shutdown(struct rga_scheduler_t *scheduler)
 		job->ret = -EBUSY;
 		rga_request_release_signal(scheduler, job);
 
-		/*
-		 *  Since the running job was abort, turn off the power here that
-		 * should have been turned off after job done (corresponds to
-		 * power_enable in rga_job_run()).
-		 */
-		rga_power_disable(scheduler);
+		if (started)
+			rga_power_disable(scheduler);
 	} else {
 		/* Clean up the jobs in the todo list that need to be free. */
 		list_for_each_entry_safe(job, job_q, &scheduler->todo_list, head) {
@@ -648,12 +677,23 @@ finish:
 	rga_power_disable(scheduler);
 }
 
+static bool rga_job_is_stuck(struct rga_job *job)
+{
+	return ktime_ms_delta(ktime_get(), job->timestamp.hw_execute) >= RGA_JOB_TIMEOUT_DELAY;
+}
+
+/*
+ * Drop the request's queued jobs. A running one is left to finish, as resetting a
+ * busy RGA3 can hang the board, and loses other processes' jobs: it holds all it
+ * uses, and then frees itself. Only a core stuck on one is reset.
+ */
 static int rga_request_scheduler_job_abort(struct rga_request *request)
 {
 	int i;
 	unsigned long flags;
-	enum rga_scheduler_status scheduler_status;
-	int running_abort_count = 0, todo_abort_count = 0, all_task_count = 0;
+	bool started;
+	int left_running_count = 0, running_abort_count = 0, todo_abort_count = 0;
+	int all_task_count = 0;
 	struct rga_scheduler_t *scheduler = NULL;
 	struct rga_job *job, *job_q;
 	LIST_HEAD(list_to_free);
@@ -672,20 +712,21 @@ static int rga_request_scheduler_job_abort(struct rga_request *request)
 		}
 
 		job = NULL;
-		if (scheduler->running_job) {
-			if (request->id == scheduler->running_job->request_id) {
-				job = scheduler->running_job;
-				scheduler_status = scheduler->status;
-				scheduler->running_job = NULL;
-				scheduler->status = RGA_SCHEDULER_ABORT;
+		started = false;
+		if (scheduler->running_job &&
+		    request->id == scheduler->running_job->request_id) {
+			job = scheduler->running_job;
+			if (job->timestamp.hw_execute && !rga_job_is_stuck(job)) {
+				job = NULL;
+				left_running_count++;
+			} else {
+				started = rga_job_take_running(scheduler);
 				list_add_tail(&job->head, &list_to_free);
 
-				if (job->timestamp.hw_execute != 0) {
+				if (started)
 					scheduler->timer.busy_time +=
 						ktime_us_delta(ktime_get(),
 							       job->timestamp.hw_recode);
-					scheduler->ops->soft_reset(scheduler);
-				}
 				job->session->last_active = ktime_get();
 
 				rga_req_err(request, "reset core[%d] by request abort",
@@ -696,8 +737,10 @@ static int rga_request_scheduler_job_abort(struct rga_request *request)
 
 		spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
-		if (job && scheduler_status == RGA_SCHEDULER_WORKING)
+		if (started)
 			rga_power_disable(scheduler);
+		if (job)
+			queue_work(system_highpri_wq, &scheduler->next_work);
 	}
 
 	/* Clean up the jobs in the todo list that need to be free. */
@@ -712,13 +755,13 @@ static int rga_request_scheduler_job_abort(struct rga_request *request)
 			 running_abort_count + todo_abort_count;
 
 	/* This means it has been cleaned up. */
-	if (running_abort_count + todo_abort_count == 0 &&
+	if (left_running_count + running_abort_count + todo_abort_count == 0 &&
 	    all_task_count == request->task_count)
 		return 1;
 
-	rga_err("request[%d] abort! finished %d failed %d running_abort %d todo_abort %d\n",
+	rga_err("request[%d] abort! finished %d failed %d left_running %d running_abort %d todo_abort %d\n",
 		request->id, request->finished_task_count, request->failed_task_count,
-		running_abort_count, todo_abort_count);
+		left_running_count, running_abort_count, todo_abort_count);
 
 	return 0;
 }
@@ -930,8 +973,9 @@ int rga_request_release_signal(struct rga_scheduler_t *scheduler, struct rga_job
 
 	request = rga_request_lookup(request_manager, job->request_id);
 	if (IS_ERR_OR_NULL(request)) {
-		rga_job_err(job, "can not find internal request from id[%d]", job->request_id);
+		/* Its process exited as it finished: only the job is left to free. */
 		mutex_unlock(&request_manager->lock);
+		rga_job_cleanup(job);
 		return -EINVAL;
 	}
 

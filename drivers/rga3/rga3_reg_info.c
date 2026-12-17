@@ -1732,6 +1732,12 @@ static void rga_cmd_to_rga3_cmd(struct rga_req *req_rga, struct rga3_req *req)
 	}
 }
 
+static void rga3_clear_intr(struct rga_scheduler_t *scheduler)
+{
+	rga_write(m_RGA3_INT_FRM_DONE | m_RGA3_INT_CMD_LINE_FINISH | m_RGA3_INT_ERROR_MASK,
+		  RGA3_INT_CLR, scheduler);
+}
+
 static void rga3_soft_reset(struct rga_scheduler_t *scheduler)
 {
 	u32 i;
@@ -1752,6 +1758,9 @@ static void rga3_soft_reset(struct rga_scheduler_t *scheduler)
 
 	rga_write(s_RGA3_SYS_CTRL_CCLK_SRESET(0) | s_RGA3_SYS_CTRL_ACLK_SRESET(0),
 		  RGA3_SYS_CTRL, scheduler);
+
+	/* Or the next job would take the aborted one's interrupt for its own. */
+	rga3_clear_intr(scheduler);
 
 	if (scheduler->data->mmu == RGA_IOMMU) {
 		rga_write(iommu_dte_addr, RGA_IOMMU_DTE_ADDR, scheduler);
@@ -2050,15 +2059,10 @@ static int rga3_init_reg(struct rga_job *job)
 static void rga3_dump_read_back_sys_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
 	int i;
-	unsigned long flags;
 	uint32_t sys_reg[RGA3_SYS_REG_SIZE] = {0};
-
-	spin_lock_irqsave(&scheduler->irq_lock, flags);
 
 	for (i = 0; i < ARRAY_SIZE(sys_reg); i++)
 		sys_reg[i] = rga_read(RGA3_SYS_REG_BASE + i * 4, scheduler);
-
-	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
 	rga_job_log(job, "SYS_READ_BACK_REG\n");
 	for (i = 0; i < ARRAY_SIZE(sys_reg) / 4; i++)
@@ -2071,15 +2075,10 @@ static void rga3_dump_read_back_sys_reg(struct rga_job *job, struct rga_schedule
 static void rga3_dump_read_back_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
 	int i;
-	unsigned long flags;
 	uint32_t cmd_reg[RGA3_CMD_REG_SIZE] = {0};
-
-	spin_lock_irqsave(&scheduler->irq_lock, flags);
 
 	for (i = 0; i < ARRAY_SIZE(cmd_reg); i++)
 		cmd_reg[i] = rga_read(RGA3_CMD_REG_BASE + i * 4, scheduler);
-
-	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
 	rga_job_log(job, "CMD_READ_BACK_REG\n");
 	for (i = 0; i < ARRAY_SIZE(cmd_reg) / 4; i++)
@@ -2092,15 +2091,10 @@ static void rga3_dump_read_back_reg(struct rga_job *job, struct rga_scheduler_t 
 static void rga3_dump_read_back_iommu_reg(struct rga_job *job, struct rga_scheduler_t *scheduler)
 {
 	int i;
-	unsigned long flags;
 	uint32_t cmd_reg[RGA3_IOMMU_REG_SIZE] = {0};
-
-	spin_lock_irqsave(&scheduler->irq_lock, flags);
 
 	for (i = 0; i < ARRAY_SIZE(cmd_reg); i++)
 		cmd_reg[i] = rga_read(RGA3_IOMMU_REG_BASE + i * 4, scheduler);
-
-	spin_unlock_irqrestore(&scheduler->irq_lock, flags);
 
 	rga_job_log(job, "IOMMU_READ_BACK_REG\n");
 	for (i = 0; i < ARRAY_SIZE(cmd_reg) / 4; i++)
@@ -2215,12 +2209,6 @@ static int rga3_read_status(struct rga_job *job, struct rga_scheduler_t *schedul
 	job->work_cycle = 0;
 
 	return 0;
-}
-
-static void rga3_clear_intr(struct rga_scheduler_t *scheduler)
-{
-	rga_write(m_RGA3_INT_FRM_DONE | m_RGA3_INT_CMD_LINE_FINISH | m_RGA3_INT_ERROR_MASK,
-		  RGA3_INT_CLR, scheduler);
 }
 
 static int rga3_irq(struct rga_scheduler_t *scheduler)
