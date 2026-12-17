@@ -264,25 +264,64 @@ int main(void)
 	timed(npu, &submit, "29 SUBMIT after a signalled in-fence", EFAULT, 0, 1000);
 	close(exported.fd);
 
-	/* Queued behind another job on its core, a job whose wait expires before it starts. Its
-	 * wait unlinked it, and abort unlinked it again: a kernel oops with the NPU's lock held. */
+	/* Queued behind another job on its core, a job whose wait expires before it starts. On
+	 * core 0 its wait unlinked it, and abort unlinked it again: an oops with the NPU's lock
+	 * held. On cores 1 and 2 its wait searched core 0's queue, and the job was freed still
+	 * queued: the next submit there oopsed in rknpu_job_next (Immich issue #32324). */
 	submit.flags = JOB_PC;
-	fflush(stdout);
-	pid = fork();
-	if (pid == 0) {
-		submit.subcore_task[0] = (struct subcore){ 1, 1 };
+	for (core = 0; core < 3; core++) {
+		char what[64];
+
+		submit.core_mask = 1 << core;
+		fflush(stdout);
+		pid = fork();
+		if (pid == 0) {
+			submit.subcore_task[core] = (struct subcore){ 1, 1 };
+			submit.timeout = 2000;
+			_exit(ioctl(npu, SUBMIT, &submit) < 0 && errno == ETIMEDOUT ? 0 : 1);
+		}
+		usleep(200000);
+		submit.subcore_task[core] = (struct subcore){ 0, 1 };
+		submit.timeout = 100;
+		snprintf(what, sizeof(what), "30 SUBMIT on core %d behind a job that never ends", core);
+		timed(npu, &submit, what, ETIMEDOUT, 250, 1500);
+		expect("  ...and that job times out", pid > 0 && waitpid(pid, &status, 0) == pid &&
+		       WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1, 0);
 		submit.timeout = 2000;
-		_exit(ioctl(npu, SUBMIT, &submit) < 0 && errno == ETIMEDOUT ? 0 : 1);
+		snprintf(what, sizeof(what), "31 SUBMIT on core %d after them", core);
+		timed(npu, &submit, what, EFAULT, 0, 1000);
 	}
-	usleep(200000);
-	submit.subcore_task[0] = (struct subcore){ 0, 1 };
-	submit.timeout = 100;
-	timed(npu, &submit, "30 SUBMIT behind a job that never ends, timeout 100 ms", ETIMEDOUT, 250,
-	      1500);
-	expect("  ...and that job times out", pid > 0 && waitpid(pid, &status, 0) == pid &&
-	       WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1, 0);
-	submit.timeout = 2000;
-	timed(npu, &submit, "31 SUBMIT on core 0 after them", EFAULT, 0, 1000);
+
+	/* The same for a job on several cores, one busy: the free cores take it and wait for the
+	 * busy one, which only queues it. Abort must free those cores and unlink it from that
+	 * queue. Two cores use subcore_task[core], three subcore_task[core + 2]. */
+	static const struct { __u32 mask; int busy, first; } multi[] = { { 0x3, 0, 0 }, { 0x7, 2, 2 } };
+
+	for (unsigned int m = 0; m < sizeof(multi) / sizeof(multi[0]); m++) {
+		char what[80];
+
+		fflush(stdout);
+		pid = fork();
+		if (pid == 0) {
+			submit.core_mask = 1 << multi[m].busy;
+			submit.subcore_task[multi[m].busy] = (struct subcore){ 1, 1 };
+			submit.timeout = 2000;
+			_exit(ioctl(npu, SUBMIT, &submit) < 0 && errno == ETIMEDOUT ? 0 : 1);
+		}
+		usleep(200000);
+		submit.core_mask = multi[m].mask;
+		for (core = 0; core < 3; core++)
+			submit.subcore_task[multi[m].first + core] = (struct subcore){ 0, 1 };
+		submit.timeout = 100;
+		snprintf(what, sizeof(what), "30 SUBMIT on cores %#x behind a job that never ends on core %d",
+			 multi[m].mask, multi[m].busy);
+		timed(npu, &submit, what, ETIMEDOUT, 100, 1500);
+		expect("  ...and that job times out", pid > 0 && waitpid(pid, &status, 0) == pid &&
+		       WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1, 0);
+		submit.timeout = 2000;
+		snprintf(what, sizeof(what), "31 SUBMIT on cores %#x after them", multi[m].mask);
+		timed(npu, &submit, what, EFAULT, 0, 1000);
+	}
 	close(buf_fd);
 hw_done:
 	close(other);
