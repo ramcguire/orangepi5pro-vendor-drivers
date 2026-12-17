@@ -444,6 +444,7 @@ static int mpp_service_probe(struct platform_device *pdev)
 	/* register sub drivers */
 	MPP_REGISTER_DRIVER(srv, RKVDEC2, rkvdec2);
 	MPP_REGISTER_DRIVER(srv, RKVENC2, rkvenc2);
+	MPP_REGISTER_DRIVER(srv, AV1DEC, av1dec);
 
 	dev_info(dev, "probe success\n");
 

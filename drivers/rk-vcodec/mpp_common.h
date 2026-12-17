@@ -286,6 +286,9 @@ struct mpp_dev {
 	bool auto_freq_en;
 	/* the flag for pmu idle request before device reset */
 	bool skip_idle;
+	/* the PMU and this domain's bus idle bit, unset where there is none */
+	struct regmap *pmu;
+	u32 pmu_idle_mask;
 
 	/*
 	 * The task capacity is the task queue length that hardware can accept.
@@ -633,6 +636,8 @@ int mpp_check_req(struct mpp_request *req, int base,
 #if IS_ENABLED(CONFIG_KUNIT)
 /* Static without KUnit. */
 int mpp_check_cmd_v1(__u32 cmd);
+u32 mpp_rk3588_pmu_idle_mask(u32 pd);
+int mpp_pmu_set_idle(struct regmap *pmu, u32 mask, bool idle);
 #endif
 int mpp_extract_reg_offset_info(struct reg_offset_info *off_inf,
 				struct mpp_request *req);
@@ -817,11 +822,7 @@ static inline int mpp_reset_up_write(struct mpp_reset_group *group)
 	return 0;
 }
 
-static inline int mpp_pmu_idle_request(struct mpp_dev *mpp, bool idle)
-{
-	/* Runtime PM owns the modern Rockchip power-domain transition. */
-	return 0;
-}
+int mpp_pmu_idle_request(struct mpp_dev *mpp, bool idle);
 
 static inline struct mpp_dev *
 mpp_get_task_used_device(const struct mpp_task *task,
@@ -842,6 +843,7 @@ extern const struct file_operations rockchip_mpp_fops;
 
 extern struct platform_driver rockchip_rkvdec2_driver;
 extern struct platform_driver rockchip_rkvenc2_driver;
+extern struct platform_driver rockchip_av1dec_driver;
 
 extern const struct dev_pm_ops mpp_common_pm_ops;
 

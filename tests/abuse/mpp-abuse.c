@@ -1,7 +1,9 @@
 /* Bad requests the MPP driver must refuse without touching memory: register-translation
- * indices and decoder formats past their tables, and rkvenc register ranges that wrap.
+ * indices and decoder formats past their tables, rkvenc and av1dec register ranges that wrap,
+ * and av1dec ranges that are unaligned or need more entries than a task has.
  * Build with tests/abuse/Makefile, then run on the board as root: ./mpp-abuse
- * Never run it against Rockchip's unhardened driver: cases 1, 3 and 4 write past a heap buffer there.
+ * Never run it against Rockchip's unhardened driver: cases 1, 3, 4, 6 and 9 write past a heap
+ * buffer there.
  * The ioctl succeeds either way (MPP drops a refused task silently), so each case
  * looks for the driver's refusal in the kernel log instead. */
 #include <errno.h>
@@ -22,11 +24,14 @@ struct msg { __u32 cmd, flags, size, offset; __u64 data; };
 #define SET_REG_READ 0x201
 #define MULTI 1
 #define LAST 2
+#define AV1DEC 4
 #define RKVDEC 9
 #define RKVENC 16
 
 static int failures, kmsg;
 static __u32 regs[1024];
+/* av1dec's three register classes: 0-0x7fc, 0x10000-0x10294 and 0x20000-0x2034c. */
+static __u32 av1_regs[0x20350 / 4];
 
 /* Skip what's already in the log. */
 static void kmsg_drain(void)
@@ -79,7 +84,8 @@ int main(void)
 	struct msg pic = { SET_REG_WRITE, 0, 0x3f4 - 0x280 + 4, 0x280, (__u64)(unsigned long)regs };
 	/* Ends at offset 0x40 + 0xffffffd0 - 4, wrapped to 0xc: inside class 0. */
 	struct msg wrap = { SET_REG_READ, 0, 0xffffffd0, 0x40, (__u64)(unsigned long)regs };
-	struct msg msgs[2];
+	struct msg av1_all = { SET_REG_WRITE, 0, sizeof(av1_regs), 0, (__u64)(unsigned long)av1_regs };
+	struct msg msgs[6];
 	__u32 hw = 0;
 	struct msg query = { QUERY_HW_SUPPORT, 0, sizeof(hw), 0, (__u64)(unsigned long)&hw };
 	int mpp = open("/dev/mpp_service", O_RDWR);
@@ -90,8 +96,8 @@ int main(void)
 		return 2;
 	}
 	close(mpp);
-	if (!(hw & 1u << RKVDEC) || !(hw & 1u << RKVENC)) {
-		printf("FAIL: no rkvdec2 or rkvenc2 (hw_support %#x)\n", hw);
+	if (!(hw & 1u << RKVDEC) || !(hw & 1u << RKVENC) || !(hw & 1u << AV1DEC)) {
+		printf("FAIL: no rkvdec2, rkvenc2 or av1dec (hw_support %#x)\n", hw);
 		return 2;
 	}
 
@@ -110,6 +116,18 @@ int main(void)
 	msgs[0] = wrap;
 	msgs[0].cmd = SET_REG_WRITE;
 	expect("5 rkvenc2, write range wrapping 32 bits", RKVENC, msgs, 1, "bad register range, offset 00000040");
+	msgs[0] = table;
+	msgs[1] = write;
+	expect("6 av1dec, INIT_TRANS_TABLE index past the class", AV1DEC, msgs, 2, "register 1000 past the");
+	msgs[0] = wrap;
+	expect("7 av1dec, read range wrapping 32 bits", AV1DEC, msgs, 1, "bad register range, offset 00000040");
+	msgs[0] = write;
+	msgs[0].offset = 2;
+	expect("8 av1dec, unaligned write", AV1DEC, msgs, 1, "bad register range, offset 00000002");
+	/* An entry per class each: 18 for the task's 16. */
+	for (int i = 0; i < 6; i++)
+		msgs[i] = av1_all;
+	expect("9 av1dec, writes spanning every class", AV1DEC, msgs, 6, "too many register writes");
 
 	close(kmsg);
 	printf("%d failures\n", failures);

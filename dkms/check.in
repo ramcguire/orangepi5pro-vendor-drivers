@@ -112,6 +112,7 @@ $mod: $running is loaded, $disk installed: reboot."
 	done
 	cores mpp_rkvdec2 rkvdec-core 2
 	cores mpp_rkvenc2 rkvenc-core 2
+	cores mpp_av1dec video-codec 1
 	cores rga3 rga 2
 	cores rga2 rga 1
 	# A reload just made the nodes: wait for udev to set their groups.

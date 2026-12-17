@@ -155,6 +155,13 @@ for kernel in "${kernels[@]}"; do
 		echo "blacklisted modules: FAILED"
 		cat "$logs/builtins.log"
 	fi
+	# MPP's AV1 decoder uses mainline's driver for its IOMMU.
+	if grep -qE '^CONFIG_VSI_IOMMU=[ym]$' "/usr/src/linux-headers-$kernel/.config"; then
+		echo "the AV1 decoder's IOMMU: built"
+	else
+		status=1
+		echo "the AV1 decoder's IOMMU: FAILED (no CONFIG_VSI_IOMMU)"
+	fi
 	for pkg in "${packages[@]}" "$gpu"; do
 		make_log=/var/lib/dkms/$pkg/$v/build/make.log
 		# --force: the postinst may have built it for the newest kernel already.

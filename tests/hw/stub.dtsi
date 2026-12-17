@@ -2,11 +2,11 @@
 /*
  * The RK3588 blocks the drivers bind, faked onto QEMU's virt machine so tests/hw/hw-test.sh
  * can probe them without the board: the CRU, the NPU cores and their IOMMUs, the RGA2 node
- * the overlay retargets, and the codec SRAM. Appended to virt's own DTS (dumpdtb), then the
- * shipped overlay (dkms/overlays/) merges on top. Register contents are seeded from
- * tests/hw/hw-init.c; here we only describe the nodes. Clocks are the real rk3588-cru (its
- * MMIO reads back zero under QEMU, which is enough to probe), with a fixed-clock for the NPU
- * so devfreq has a rate to read.
+ * the overlay retargets, the AV1 decoder, and the codec SRAM. Appended to virt's own DTS
+ * (dumpdtb), then the shipped overlay (dkms/overlays/) merges on top. Register contents are
+ * seeded from tests/hw/hw-init.c; here we only describe the nodes. Clocks are the real
+ * rk3588-cru (its MMIO reads back zero under QEMU, which is enough to probe), with a
+ * fixed-clock for the NPU so devfreq has a rate to read.
  */
 #include <dt-bindings/clock/rockchip,rk3588-cru.h>
 #include <dt-bindings/reset/rockchip,rk3588-cru.h>
@@ -119,4 +119,28 @@
 	vdec0_mmu: iommu@fdc38700 { status = "disabled"; };
 	vdec1: video-codec@fdc40000 { status = "disabled"; };
 	vdec1_mmu: iommu@fdc40700 { status = "disabled"; };
+
+	/*
+	 * Mainline's AV1 decoder, which the overlay hands to MPP. The test kernel predates
+	 * vsi-iommu (v7.2), so a Rockchip IOMMU stands in: the abuse tests run no job.
+	 */
+	av1d: video-codec@fdc70000 {
+		compatible = "rockchip,rk3588-av1-vpu";
+		reg = <0x0 0xfdc70000 0x0 0x800>;
+		interrupts = <GIC_SPI 108 4>;
+		clocks = <&cru ACLK_AV1>, <&cru PCLK_AV1>;
+		clock-names = "aclk", "hclk";
+		iommus = <&av1d_mmu>;
+	};
+
+	av1d_mmu: iommu@fdca0000 {
+		compatible = "rockchip,rk3588-iommu", "rockchip,rk3568-iommu";
+		/* vsi-iommu's size, which av1dec maps to re-enable it after a reset */
+		reg = <0x0 0xfdca0000 0x0 0x600>;
+		interrupts = <GIC_SPI 109 4>;
+		clocks = <&cru ACLK_AV1>, <&cru PCLK_AV1>;
+		clock-names = "aclk", "iface";
+		#iommu-cells = <0>;
+		rockchip,disable-mmu-reset;
+	};
 };

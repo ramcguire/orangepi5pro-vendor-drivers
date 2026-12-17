@@ -97,6 +97,7 @@ for pair in "mpp_service:mpp-srv" "rga:rga" "rknpu:RKNPU"; do
 	[[ $present == yes ]] || fail "${pair%%:*}: no /dev node"
 done
 grep -q "^hw-test: node /dev/dma_heap/system present" "$results/console.log" || fail "no system dma-heap"
+grep -q "fdc70000.video-codec: probing finish" "$results/console.log" || fail "mpp_av1dec didn't probe"
 
 for t in rga2-planes rga-abuse mpp-abuse rknpu-abuse; do
 	line=$(grep "^hw-test: run /t/$t " "$results/console.log" || true)

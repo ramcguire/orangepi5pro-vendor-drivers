@@ -61,7 +61,7 @@ int main(void)
 	/* STATUS (reg + 4) for each IOMMU the drivers may touch: paging enabled, stall active. */
 	uint32_t mmus[] = { 0xfdab9000, 0xfdaca000, 0xfdada000, 0xfdb60f00, 0xfdb70f00,
 			    0xfdc38700, 0xfdc38740, 0xfdc48700, 0xfdc48740,
-			    0xfdbdf000, 0xfdbdf040, 0xfdbef000, 0xfdbef040 };
+			    0xfdbdf000, 0xfdbdf040, 0xfdbef000, 0xfdbef040, 0xfdca0000 };
 	const char *devs[] = { "/dev/mpp_service", "/dev/rga", "/dev/rknpu", "/dev/dma_heap/system" };
 	char line[512];
 	FILE *l;

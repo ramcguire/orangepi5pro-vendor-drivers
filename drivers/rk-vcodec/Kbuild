@@ -5,7 +5,7 @@ ccflags-y += -DMPP_VERSION=\"b4ef083dc0c3608e744deabb43dc6b781aadbe6e\"
 
 obj-m := rk_vcodec.o
 rk_vcodec-y := mpp_service.o mpp_common.o mpp_iommu.o mpp_rkvdec2.o mpp_rkvdec2_link.o \
-	mpp_rkvenc2.o opi5_version.o
+	mpp_rkvenc2.o mpp_av1dec.o opi5_version.o
 
 # Only tests/kunit/kunit.sh builds the tests; the package leaves them out.
 obj-$(if $(OPI5_KUNIT),m) += mpp_kunit.o

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * KUnit tests for the MPP service (rk_vcodec): the userspace request ABI, the ioctl
- * command filter, the register request bounds and the RKVDEC2 CCU timeout.
+ * command filter, the register request bounds, the RKVDEC2 CCU timeout and the PMU bus idle
+ * request.
  *
  * Expected values are literals, not the driver's macros, so a changed macro fails here.
  */
 #include <kunit/test.h>
+#include <linux/regmap.h>
 #include <linux/stddef.h>
 #include <linux/string.h>
 
@@ -236,8 +238,99 @@ static struct kunit_suite rkvdec2_ccu_timeout_suite = {
 	.test_cases = rkvdec2_ccu_timeout_cases,
 };
 
+/* RK3588's PMU: the request, its ack and the idle status follow unless the bus is stuck. */
+struct fake_pmu {
+	u32 req, last_write;
+	bool stuck;
+};
+
+static int fake_pmu_read(void *ctx, unsigned int reg, unsigned int *val)
+{
+	struct fake_pmu *pmu = ctx;
+
+	*val = (reg == 0x118 || reg == 0x120) && !pmu->stuck ? pmu->req : 0;
+	return 0;
+}
+
+static int fake_pmu_write(void *ctx, unsigned int reg, unsigned int val)
+{
+	struct fake_pmu *pmu = ctx;
+
+	if (reg == 0x10c) {
+		pmu->last_write = val;
+		pmu->req = (pmu->req & ~(val >> 16)) | (val & val >> 16);
+	}
+	return 0;
+}
+
+static struct regmap *fake_pmu_init(struct kunit *test, struct fake_pmu *pmu)
+{
+	static const struct regmap_config cfg = {
+		.reg_bits = 32, .val_bits = 32, .reg_stride = 4, .max_register = 0x1fc,
+		.reg_read = fake_pmu_read, .reg_write = fake_pmu_write,
+		.fast_io = true, .cache_type = REGCACHE_NONE,
+	};
+	struct regmap *map = regmap_init(NULL, NULL, pmu, &cfg);
+
+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, map);
+	return map;
+}
+
+/* Rockchip's pm_domains.c: venc0..av1 take req/idle/ack bits 4..9. */
+static void mpp_pmu_idle_masks(struct kunit *test)
+{
+	/* dt-bindings/power/rk3588-power.h's IDs */
+	KUNIT_EXPECT_EQ(test, mpp_rk3588_pmu_idle_mask(16), 0x010U);	/* VENC0 */
+	KUNIT_EXPECT_EQ(test, mpp_rk3588_pmu_idle_mask(17), 0x020U);	/* VENC1 */
+	KUNIT_EXPECT_EQ(test, mpp_rk3588_pmu_idle_mask(14), 0x040U);	/* RKVDEC0 */
+	KUNIT_EXPECT_EQ(test, mpp_rk3588_pmu_idle_mask(15), 0x080U);	/* RKVDEC1 */
+	KUNIT_EXPECT_EQ(test, mpp_rk3588_pmu_idle_mask(21), 0x100U);	/* VDPU */
+	KUNIT_EXPECT_EQ(test, mpp_rk3588_pmu_idle_mask(23), 0x200U);	/* AV1 */
+	KUNIT_EXPECT_EQ(test, mpp_rk3588_pmu_idle_mask(22), 0U);	/* RGA30 has none */
+	KUNIT_EXPECT_EQ(test, mpp_rk3588_pmu_idle_mask(8), 0U);		/* NPU */
+	KUNIT_EXPECT_EQ(test, mpp_rk3588_pmu_idle_mask(1000), 0U);
+}
+
+static void mpp_pmu_idle_round_trip(struct kunit *test)
+{
+	struct fake_pmu pmu = { .req = 0x010 };	/* venc0 already idled by someone else */
+	struct regmap *map = fake_pmu_init(test, &pmu);
+
+	KUNIT_EXPECT_EQ(test, mpp_pmu_set_idle(map, 0x200, true), 0);
+	KUNIT_EXPECT_EQ(test, pmu.last_write, 0x02000200U);
+	KUNIT_EXPECT_EQ(test, pmu.req, 0x210U);
+	KUNIT_EXPECT_EQ(test, mpp_pmu_set_idle(map, 0x200, false), 0);
+	KUNIT_EXPECT_EQ(test, pmu.last_write, 0x02000000U);
+	KUNIT_EXPECT_EQ(test, pmu.req, 0x010U);
+	regmap_exit(map);
+}
+
+static void mpp_pmu_idle_stuck(struct kunit *test)
+{
+	struct fake_pmu pmu = { .stuck = true };
+	struct regmap *map = fake_pmu_init(test, &pmu);
+
+	/* Times out (Rockchip's panics), and the release still clears the request. */
+	KUNIT_EXPECT_EQ(test, mpp_pmu_set_idle(map, 0x200, true), -ETIMEDOUT);
+	KUNIT_EXPECT_EQ(test, mpp_pmu_set_idle(map, 0x200, false), 0);
+	KUNIT_EXPECT_EQ(test, pmu.req, 0U);
+	regmap_exit(map);
+}
+
+static struct kunit_case mpp_pmu_idle_cases[] = {
+	KUNIT_CASE(mpp_pmu_idle_masks),
+	KUNIT_CASE(mpp_pmu_idle_round_trip),
+	KUNIT_CASE(mpp_pmu_idle_stuck),
+	{}
+};
+
+static struct kunit_suite mpp_pmu_idle_suite = {
+	.name = "mpp_pmu_idle",
+	.test_cases = mpp_pmu_idle_cases,
+};
+
 kunit_test_suites(&mpp_uapi_suite, &mpp_cmd_suite, &mpp_check_req_suite,
-		  &rkvdec2_ccu_timeout_suite);
+		  &rkvdec2_ccu_timeout_suite, &mpp_pmu_idle_suite);
 
 MODULE_DESCRIPTION("KUnit tests for the Rockchip MPP service");
 MODULE_LICENSE("GPL");

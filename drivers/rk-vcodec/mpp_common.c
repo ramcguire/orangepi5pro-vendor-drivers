@@ -31,6 +31,7 @@
 #include <linux/uaccess.h>
 #include <linux/nospec.h>
 #include <kunit/visibility.h>
+#include <dt-bindings/power/rk3588-power.h>
 
 #include <soc/rockchip/pm_domains.h>
 
@@ -2174,6 +2175,91 @@ void mpp_reg_show(struct mpp_dev *mpp, u32 offset)
 		offset >> 2, offset, mpp_read_relaxed(mpp, offset));
 }
 
+/*
+ * The RK3588 PMU's bus idle request, which Rockchip's kernel exports and mainline's doesn't:
+ * the block's NIU must drain before a CRU reset, or a reset mid-transfer locks the SoC.
+ * Offsets and bits from Rockchip's pm_domains.c; the request register is hiword-masked, so
+ * writing our bit can't race genpd's writes to the others.
+ */
+#define RK3588_PMU_BUS_IDLE_REQ		0x10c
+#define RK3588_PMU_BUS_IDLE_ACK		0x118
+#define RK3588_PMU_BUS_IDLE_ST		0x120
+#define MPP_PMU_IDLE_TIMEOUT_US		10000
+
+VISIBLE_IF_KUNIT u32 mpp_rk3588_pmu_idle_mask(u32 pd)
+{
+	switch (pd) {
+	case RK3588_PD_VENC0:	return BIT(4);
+	case RK3588_PD_VENC1:	return BIT(5);
+	case RK3588_PD_RKVDEC0:	return BIT(6);
+	case RK3588_PD_RKVDEC1:	return BIT(7);
+	case RK3588_PD_VDPU:	return BIT(8);
+	case RK3588_PD_AV1:	return BIT(9);
+	default:		return 0;
+	}
+}
+EXPORT_SYMBOL_IF_KUNIT(mpp_rk3588_pmu_idle_mask);
+
+VISIBLE_IF_KUNIT int mpp_pmu_set_idle(struct regmap *pmu, u32 mask, bool idle)
+{
+	u32 want = idle ? mask : 0;
+	u32 val;
+	int ret;
+
+	ret = regmap_write(pmu, RK3588_PMU_BUS_IDLE_REQ, mask << 16 | want);
+	if (ret)
+		return ret;
+	/* Atomic: resets run under the IOMMU and reset-group locks. */
+	ret = regmap_read_poll_timeout_atomic(pmu, RK3588_PMU_BUS_IDLE_ACK, val,
+					      (val & mask) == want, 1, MPP_PMU_IDLE_TIMEOUT_US);
+	if (ret)
+		return ret;
+	return regmap_read_poll_timeout_atomic(pmu, RK3588_PMU_BUS_IDLE_ST, val,
+					       (val & mask) == want, 1, MPP_PMU_IDLE_TIMEOUT_US);
+}
+EXPORT_SYMBOL_IF_KUNIT(mpp_pmu_set_idle);
+
+int mpp_pmu_idle_request(struct mpp_dev *mpp, bool idle)
+{
+	int ret;
+
+	if (!mpp->pmu)
+		return 0;
+	ret = mpp_pmu_set_idle(mpp->pmu, mpp->pmu_idle_mask, idle);
+	/* Rockchip panics here; carry on, the reset may still recover the block. */
+	if (ret)
+		dev_err(mpp->dev, "PMU bus %s request failed: %d\n",
+			idle ? "idle" : "release", ret);
+	return ret;
+}
+
+static void mpp_pmu_idle_init(struct mpp_dev *mpp)
+{
+	struct of_phandle_args pd;
+	struct regmap *pmu;
+	u32 mask = 0;
+
+	if (mpp->skip_idle ||
+	    of_parse_phandle_with_args(mpp->dev->of_node, "power-domains",
+				       "#power-domain-cells", 0, &pd))
+		return;
+	if (of_device_is_compatible(pd.np, "rockchip,rk3588-power-controller") &&
+	    pd.args_count == 1)
+		mask = mpp_rk3588_pmu_idle_mask(pd.args[0]);
+	if (mask) {
+		/* The power controller sits inside the PMU's syscon. */
+		pmu = syscon_node_to_regmap(pd.np->parent);
+		if (IS_ERR(pmu)) {
+			dev_warn(mpp->dev, "no PMU, resets won't idle the bus: %ld\n",
+				 PTR_ERR(pmu));
+		} else {
+			mpp->pmu = pmu;
+			mpp->pmu_idle_mask = mask;
+		}
+	}
+	of_node_put(pd.np);
+}
+
 /* The device will do more probing work after this */
 int mpp_dev_probe(struct mpp_dev *mpp,
 		  struct platform_device *pdev)
@@ -2198,6 +2284,7 @@ int mpp_dev_probe(struct mpp_dev *mpp,
 	mpp->dev = dev;
 	mpp->hw_ops = mpp->var->hw_ops;
 	mpp->dev_ops = mpp->var->dev_ops;
+	mpp_pmu_idle_init(mpp);
 
 	/* Get and attach to service */
 	ret = mpp_attach_service(mpp, dev);

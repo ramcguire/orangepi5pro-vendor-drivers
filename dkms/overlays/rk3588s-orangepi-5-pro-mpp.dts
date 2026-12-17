@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * The vendor MPP (RKVDEC2, RKVENC2) and multi-RGA nodes for drivers/rk-vcodec and
+ * The vendor MPP (RKVDEC2, RKVENC2, AV1) and multi-RGA nodes for drivers/rk-vcodec and
  * drivers/rga3, on Armbian's rk3588s-orangepi-5-pro.dtb.
  *
  * Order matters. Fragments apply in file order: the &labels of Armbian's nodes come
@@ -13,6 +13,7 @@
 /plugin/;
 
 /* From the kernel's include/dt-bindings/, which are ABI: the board needs no kernel source. */
+#define ACLK_AV1             65
 #define ACLK_RGA3_0          427
 #define ACLK_RGA3_1          379
 #define ACLK_RKVDEC0         385
@@ -36,12 +37,14 @@
 #define HCLK_RKVDEC1         389
 #define HCLK_RKVENC0         437
 #define HCLK_RKVENC1         442
+#define PCLK_AV1             67
 #define RK3588_PD_RGA30      22
 #define RK3588_PD_RGA31      30
 #define RK3588_PD_RKVDEC0    14
 #define RK3588_PD_RKVDEC1    15
 #define RK3588_PD_VENC0      16
 #define RK3588_PD_VENC1      17
+#define SRST_A_AV1           510
 #define SRST_A_RKVDEC0       323
 #define SRST_A_RKVDEC1       330
 #define SRST_A_RKVDEC_CCU    321
@@ -51,6 +54,7 @@
 #define SRST_H_RKVDEC1       329
 #define SRST_H_RKVENC0       376
 #define SRST_H_RKVENC1       381
+#define SRST_P_AV1           512
 #define SRST_RKVDEC0_CA      326
 #define SRST_RKVDEC0_CORE    328
 #define SRST_RKVDEC0_HEVC_CA 327
@@ -86,6 +90,30 @@
 
 &vdec1_mmu {
 	status = "disabled";
+};
+
+/*
+ * Mainline's AV1 decoder, for MPP's: the compatible takes it from hantro, which keeps the
+ * JPEG blocks. Its IOMMU stays mainline's vsi-iommu. The vendor probe needs the cache and
+ * AFBC ranges.
+ */
+&av1d {
+	compatible = "rockchip,av1-decoder";
+	reg = <0x0 0xfdc70000 0x0 0x800>, <0x0 0xfdc80000 0x0 0x400>,
+	      <0x0 0xfdc90000 0x0 0x400>;
+	reg-names = "vcd", "cache", "afbc";
+	interrupts = <GIC_SPI 108 IRQ_TYPE_LEVEL_HIGH 0>,
+		     <GIC_SPI 107 IRQ_TYPE_LEVEL_HIGH 0>,
+		     <GIC_SPI 106 IRQ_TYPE_LEVEL_HIGH 0>;
+	interrupt-names = "irq_av1d", "irq_cache", "irq_afbc";
+	clocks = <&cru ACLK_AV1>, <&cru PCLK_AV1>;
+	clock-names = "aclk_vcodec", "hclk_vcodec";
+	rockchip,normal-rates = <400000000>, <400000000>;
+	resets = <&cru SRST_A_AV1>, <&cru SRST_P_AV1>;
+	reset-names = "video_a", "video_h";
+	rockchip,srv = <&mpp_srv>;
+	rockchip,taskqueue-node = <11>;
+	status = "okay";
 };
 
 &{/} {
