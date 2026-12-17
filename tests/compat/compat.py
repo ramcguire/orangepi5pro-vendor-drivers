@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test FFmpeg's builds and Immich on the installed drivers, as root on the board (mise run
-compat sends it there with what build.sh made). Immich needs Docker, which is stopped again if it was
-stopped. Writes results.json for table.py, which judges the results: this exits nonzero only if
+compat sends it there with what build.sh made), and Immich's GPU tone mapping if the optional
+package is installed. Immich needs Docker, which is stopped again if it was stopped. Writes results.json for table.py, which judges the results: this exits nonzero only if
 it couldn't run."""
 
 import datetime

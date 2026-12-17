@@ -1,6 +1,7 @@
 """The Immich test: the release's own compose files with only the rkmpp service turned on, and
 Immich's default settings but for RKMPP. Uploads the test videos, and reads from Immich's log
-how each was transcoded: it quietly falls back to software. Run by compat.py."""
+how each was transcoded: it quietly falls back to software. With the optional GPU package, again
+for HDR with the README's three lines for OpenCL. Run by compat.py."""
 
 import json
 import os
@@ -25,23 +26,29 @@ SERVER = "immich-server"
 # and volumes.
 COMPOSE = ("docker", "compose", "--project-name", "opi5-compat-immich")
 TIMEOUT = 1800
+GPU_PACKAGE = "orangepi5pro-vendor-drivers-gpu"
+LIBMALI = "/usr/lib/aarch64-linux-gnu/libmali.so.1"
 
 NO_CORE = "decoded in software: its decoder has no driver here"
 NO_CONVERT = "decoded in software: Immich sends the 10-bit frames to an 8-bit encoder unless it also scales them"
-# (file, name, why it's only encoded in hardware, software filters to compare with)
+# (file, name, why it's only encoded in hardware, software filters to compare with, tone mapping filter)
 VIDEOS = [
-    ("h264.mp4", "H.264", None, "scale=1280:720"),
-    ("h264-10.mp4", "H.264, 10-bit", None, "scale=1280:720"),
-    ("hevc.mp4", "HEVC", None, "scale=1280:720"),
-    ("hevc-10.mp4", "HEVC, 10-bit", None, "scale=1280:720"),
-    ("hevc-720p.mp4", "HEVC, 720p (not scaled)", None, "null"),
-    ("hevc-10-720p.mp4", "HEVC, 10-bit 720p (not scaled)", NO_CONVERT, "null"),
-    ("rotated.mp4", "HEVC, rotated (a phone held upright)", None, None),
-    ("hdr10-4k.mp4", "4K HDR10 (tone mapped on the CPU)", None, None),
-    ("vp9.webm", "VP9", None, "scale=1280:720"),
-    ("av1.mp4", "AV1", NO_CORE, "scale=1280:720"),
-    ("mpeg4.mov", "MPEG-4", NO_CORE, "scale=1280:720"),
+    ("h264.mp4", "H.264", None, "scale=1280:720", None),
+    ("h264-10.mp4", "H.264, 10-bit", None, "scale=1280:720", None),
+    ("hevc.mp4", "HEVC", None, "scale=1280:720", None),
+    ("hevc-10.mp4", "HEVC, 10-bit", None, "scale=1280:720", None),
+    ("hevc-720p.mp4", "HEVC, 720p (not scaled)", None, "null", None),
+    ("hevc-10-720p.mp4", "HEVC, 10-bit 720p (not scaled)", NO_CONVERT, "null", None),
+    ("rotated.mp4", "HEVC, rotated (a phone held upright)", None, None, None),
+    ("hdr10-4k.mp4", "4K HDR10, tone mapped on the CPU", None, None, "tonemapx"),
+    ("vp9.webm", "VP9", None, "scale=1280:720", None),
+    ("av1.mp4", "AV1", None, "scale=1280:720", None),
+    ("av1-10.mp4", "AV1, 10-bit", None, "scale=1280:720", None),
+    ("mpeg4.mov", "MPEG-4", NO_CORE, "scale=1280:720", None),
 ]
+GPU_VIDEOS = [("hdr10-4k.mp4", "4K HDR10, tone mapped on the GPU (the optional package)", None, None,
+               "tonemap_opencl")]
+GPU_LINES = re.compile(r"^( *)#- (/dev/mali0:|/etc/OpenCL:|/usr/lib/aarch64-linux-gnu/libmali\.so\.1:)(\S+).*$", re.M)
 
 
 def docker():
@@ -113,17 +120,41 @@ def override(text):
     return "\n".join(lines) + "\n"
 
 
-def start(version):
+def gpu_state():
+    """None without the optional GPU package; else True when kbase and libmali are ready, or why not."""
+    status = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status}", GPU_PACKAGE], capture_output=True,
+                            text=True).stdout
+    if status != "installed":
+        return None
+    if not Path("/dev/mali0").is_char_device():
+        return f"{GPU_PACKAGE} is installed but there's no /dev/mali0: reboot to give the GPU to kbase"
+    if not Path(LIBMALI).is_file():
+        return f"{GPU_PACKAGE} is installed but there's no {LIBMALI}: install libmali (README.md)"
+    return True
+
+
+def gpu_lines(text):
+    """The README's three lines: Immich's commented ones under rkmpp, with the package's ICD."""
+    edited, count = GPU_LINES.subn(lambda m: f"{m[1]}- {m[2]}{m[3]}", text)
+    if count != 3:
+        raise ffmpeg.Failed("hwaccel.transcoding.yml has changed: not three commented lines for OpenCL")
+    return edited.replace("- /etc/OpenCL:/etc/OpenCL:ro", f"- /usr/share/{GPU_PACKAGE}/OpenCL:/etc/OpenCL:ro")
+
+
+def start(version, gpu):
     files = HERE / "immich"
     STACK.mkdir(parents=True)
     text = (files / "docker-compose.yml").read_text()
     (STACK / "docker-compose.yml").write_text(edit_compose(text))
     (STACK / "docker-compose.override.yml").write_text(override(text))
-    shutil.copy(files / "hwaccel.transcoding.yml", STACK)
+    hwaccel = (files / "hwaccel.transcoding.yml").read_text()
+    (STACK / "hwaccel.transcoding.yml").write_text(gpu_lines(hwaccel) if gpu else hwaccel)
     env = (files / "example.env").read_text()
     for key, value in (("UPLOAD_LOCATION", STACK / "library"), ("DB_DATA_LOCATION", STACK / "postgres"),
                        ("IMMICH_VERSION", version), ("DB_PASSWORD", secrets.token_hex(16))):
         env = re.sub(rf"^{key}=.*$", f"{key}={value}", env, flags=re.M)
+    # Debug logs each FFmpeg command, which shows the tone mapping filter.
+    env += "IMMICH_LOG_LEVEL=debug\n"
     (STACK / ".env").touch(mode=0o600)
     (STACK / ".env").write_text(env)
     compose("pull", "--quiet", SERVER, "redis", "database", timeout=3600)
@@ -162,14 +193,19 @@ def upload(key, path):
 
 def parse_log(text):
     """How Immich transcoded each asset: in hardware, software-decode or software; done and
-    failed say how it ended. It converts one video at a time, so a retry is the last one's."""
+    failed say how it ended, tonemap with which filter (its last command's). It converts one
+    video at a time, so a retry is the last one's."""
     how, current = {}, None
     for line in re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines():
         if found := re.search(r"Transcoding video (\S+) with(out)? (.*)", line):
             current = found[1]
             how[current] = {"mode": "software" if found[2] else
                             "software-decode" if "software decoding" in found[3] else "hardware",
-                            "done": False, "failed": False, "error": None}
+                            "done": False, "failed": False, "error": None, "tonemap": None}
+        elif " -i " in line and (found := re.search(r"encoded-video/\S*?([0-9a-f-]{36})\.mp4", line)) \
+                and found[1] in how:  # the command, logged at debug
+            tonemap = re.search(r"\b(tonemap_opencl|tonemapx)\b", line)
+            how[found[1]]["tonemap"] = tonemap and tonemap[1]
         elif current and "Error occurred during transcoding" in line:
             how[current]["error"] = how[current]["error"] or line.split("transcoding: ", 1)[-1].strip()[:300]
         elif current and "Retrying with" in line:
@@ -199,7 +235,7 @@ def wait(assets):
     return parse_log(logs())
 
 
-def check(asset, how, source, reference):
+def check(asset, how, source, reference, tonemap):
     """(works, detail) of one video: partial is decoded in software, encoded in hardware."""
     entry = how.get(asset)
     if not entry or not entry["done"]:
@@ -209,6 +245,8 @@ def check(asset, how, source, reference):
         raise ffmpeg.Failed("no encoded video")
     if entry["mode"] == "software":
         raise ffmpeg.Failed(f"encoded in software: {entry['error']}")
+    if tonemap and entry.get("tonemap") != tonemap:
+        raise ffmpeg.Failed(f"tone mapped with {entry.get('tonemap') or 'nothing Immich logged'}, not {tonemap}")
     quality = ffmpeg.compare(output, source, reference) if reference else None
     if not quality and ffmpeg.frames_in(output) != ffmpeg.source_frames(source):
         raise ffmpeg.Failed("frames are missing")
@@ -228,6 +266,14 @@ def allocator():
     return f"{found[1]} allocator" if found else "encodes"
 
 
+def opencl():
+    """Whether the server's FFmpeg finds the GPU: if not, Immich quietly tone maps on the CPU."""
+    out = sh(*COMPOSE, "exec", "-T", SERVER, "/usr/lib/jellyfin-ffmpeg/ffmpeg", "-hide_banner", "-init_hw_device",
+             "opencl=gpu", "-f", "lavfi", "-i", "nullsrc=d=0.1", "-f", "null", "-")
+    if out.returncode:
+        raise ffmpeg.Failed(f"no OpenCL in the container: {ffmpeg.errors(out.stderr)}")
+
+
 def clean():
     if STACK.is_dir():
         if (STACK / "docker-compose.yml").is_file():
@@ -235,31 +281,47 @@ def clean():
         shutil.rmtree(STACK)
 
 
-def run(version):
-    def entry(name, works, detail, why=None):
-        return {"stack": "immich", "group": "Immich", "test": name, "works": works, "detail": detail,
-                "expect": "partial" if why else "yes", "why": why}
+def entry(name, works, detail, why=None):
+    return {"stack": "immich", "group": "Immich", "test": name, "works": works, "detail": detail,
+            "expect": "partial" if why else "yes", "why": why}
 
+
+def stack(version, videos, gpu, failure, log):
+    """A fresh Immich: the videos' rows, or one row named failure if the test itself fails."""
     clean()
     try:
-        start(version)
-        try:
-            yield entry("Encoder in the container", "yes", allocator())
-        except ffmpeg.Failed as error:
-            yield entry("Encoder in the container", "no", str(error))
+        start(version, gpu)
+        if gpu:
+            opencl()
+        else:
+            try:
+                yield entry("Encoder in the container", "yes", allocator())
+            except ffmpeg.Failed as error:
+                yield entry("Encoder in the container", "no", str(error))
         key = login()
         configure(key)
-        assets = {name: upload(key, ffmpeg.MEDIA / name) for name, *_ in VIDEOS}
+        assets = {name: upload(key, ffmpeg.MEDIA / name) for name, *_ in videos}
         how = wait(assets.values())
-        for source, name, why, reference in VIDEOS:
+        for source, name, why, reference, tonemap in videos:
             try:
-                yield entry(name, *check(assets[source], how, source, reference), why)
+                yield entry(name, *check(assets[source], how, source, reference, tonemap), why)
             except ffmpeg.Failed as error:
                 yield entry(name, "no", str(error), why)
     except (ffmpeg.Failed, OSError, subprocess.SubprocessError, KeyError) as error:
         print("\n".join(logs().splitlines()[-30:]) if STACK.is_dir() else "")
-        yield entry("The test itself", "no", f"{type(error).__name__}: {error}")
+        yield entry(failure, "no", f"{type(error).__name__}: {error}")
     finally:
         if STACK.is_dir():
-            (HERE / "immich.log").write_text(logs())
+            (HERE / log).write_text(logs())
         clean()
+
+
+def run(version):
+    yield from stack(version, VIDEOS, False, "The test itself", "immich.log")
+    gpu = gpu_state()
+    if gpu is None:
+        print(f"SKIP immich: GPU tone mapping: {GPU_PACKAGE} isn't installed", flush=True)
+    elif gpu is not True:
+        yield entry(GPU_VIDEOS[0][1], "no", gpu)
+    else:
+        yield from stack(version, GPU_VIDEOS, True, GPU_VIDEOS[0][1], "immich-gpu.log")

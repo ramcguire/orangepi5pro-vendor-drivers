@@ -6,7 +6,8 @@
 #
 # Never reboots. Reloads the modules, so stop their users first. Exits nonzero if a test
 # failed; a skipped one is a missing tool. Logs go in log/, and packages stay in deb/ for
-# rolling back. The tools and files it needs are the variables below.
+# rolling back. The tools and files it needs are the variables below; media/ has the AV1 clips
+# and mpp/ Rockchip's MPP with our fix (pack.sh).
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 
@@ -147,6 +148,57 @@ codecs() {
 	if [[ -n $ok ]]; then pass "3 decodes and scales at once, identical"; else fail "3 decodes and scales at once differ or failed: see log/codecs.log"; fi
 }
 
+# The AV1 decoder's frames against software's (media/*.md5), with this MPP: <clip> <8 or 10>.
+av1_md5() {
+	local download=hwdownload,format=nv12,format=yuv420p
+	[[ $2 == 8 ]] || download=hwdownload,format=nv15,format=yuv420p10le
+	av "${hw[@]}" -c:v av1_rkmpp -i "media/$1.ivf" -vf $download -fps_mode passthrough -f md5 -
+}
+av1_exact() { [[ $(av1_md5 "$@" 2>> log/av1.log) == "$(< "media/$1.md5")" ]]; }
+
+av1() {
+	local n pids=() ok=1
+	[[ -x $ffmpeg && -f media/av1.md5 ]] || { skip "AV1: no $ffmpeg or media/"; return; }
+	if av1_exact av1 8 && av1_exact av1-10 10; then
+		pass "AV1 decode, 8- and 10-bit, bit-exact"
+	else
+		fail "AV1 decode differs from software's: see log/av1.log"
+	fi
+	for n in 1 2 3; do av1_exact av1-10 10 & pids+=($!); done
+	for n in "${pids[@]}"; do wait "$n" || ok=; done
+	if [[ -n $ok ]]; then pass "3 AV1 decodes at once, bit-exact"; else fail "3 AV1 decodes at once: see log/av1.log"; fi
+}
+
+# Corrupt AV1 with the fixed MPP: the decoder hangs on some frames, and each timeout resets it
+# (which frames depends on the clip: this one, compat's, hangs it about ten times a stream).
+# The reset idles its bus through the PMU first (without that the SoC froze) and turns its
+# IOMMU back on; decodes must still be right afterwards.
+av1_resets() {
+	local f since rc kernel resets ok=1
+	[[ -x $ffmpeg && -f mpp/librockchip_mpp.so.1 && -f media/noise.ivf ]] ||
+		{ skip "AV1 resets: no $ffmpeg, mpp/ or media/"; return; }
+	since=$(date '+%F %T')
+	for f in noise half ff; do
+		LD_LIBRARY_PATH=$PWD/mpp timeout -s KILL 120 "$ffmpeg" -nostdin -v error -c:v av1_rkmpp \
+			-i "media/$f.ivf" -f null - < /dev/null >> log/av1-resets.log 2>&1
+		rc=$?
+		echo "$f: exit $rc" >> log/av1-resets.log
+		[[ $rc -lt 124 ]] || { ok=; echo "$f didn't end" >> log/av1-resets.log; }
+	done
+	sleep 1
+	kernel=$(journalctl -k --since "$since" --no-pager -o cat | grep fdc70000)
+	resets=$(grep -c 'resetting' <<< "$kernel")
+	grep -q 'PMU bus' <<< "$kernel" && ok=
+	grep -q 're-enabling the IOMMU' <<< "$kernel" || ok=
+	{ [[ $resets -gt 0 ]] && av1_exact av1 8 && LD_LIBRARY_PATH=$PWD/mpp av1_exact av1 8; } || ok=
+	if [[ -n $ok ]]; then
+		pass "AV1: 3 corrupt streams end, $resets resets, bit-exact afterwards"
+	else
+		fail "AV1 resets: $resets resets, see log/av1-resets.log, log/av1.log and the kernel log:"
+		grep -E 'resetting|IOMMU|PMU' <<< "$kernel" | sort | uniq -c | head -n 5 | sed 's/^/     /'
+	fi
+}
+
 # One frame scaled up and down 300 times, up right after down: each output is always the same,
 # and right. Flicker differs between frames, and RGA3 can keep state from one to the next.
 still() {
@@ -204,6 +256,8 @@ trap 'rm -rf "$media"' EXIT
 
 npu
 codecs
+av1
+av1_resets
 still
 together
 run rga2-planes tests/rga2-planes

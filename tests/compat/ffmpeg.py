@@ -26,7 +26,8 @@ STACKS = {
 }
 
 VDPU = "needs the VDPU121 decoder, which has no driver here"
-AV1 = "needs the AV1 decoder, which has no driver here"
+SPINS = ("MPP's AV1 parser spins forever on an OBU it can't parse, before the hardware sees it: "
+         "fixed in userspace/mpp/, not yet in MPP")
 NO_DECODER = "FFmpeg has no rkmpp decoder for it"
 NO_10BIT = "FFmpeg's rkmpp decoders have no 10-bit format"
 NO_RGA = "FFmpeg has no RGA filters"
@@ -104,6 +105,22 @@ def decode(codec, source, depth=8):
     return test
 
 
+def ends(codec, source, timeout=60):
+    """A corrupt stream must end, however it ends: a hang would stall a transcode forever."""
+    def test(ffmpeg, family, tmp):
+        command = [str(ffmpeg), "-nostdin", "-hide_banner", "-loglevel", "error", *hardware(family, codec),
+                   "-i", str(MEDIA / source), "-f", "null", "-"]
+        try:
+            result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                    errors="replace", timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise Failed(f"no end after {timeout} s") from None
+        if "Decoder not found" in result.stderr:
+            raise Failed(errors(result.stderr))
+        return f"ends, exit {result.returncode}"
+    return test
+
+
 def encode(codec):
     def test(ffmpeg, family, tmp):
         call(ffmpeg, "-i", MEDIA / "h264.mp4", "-pix_fmt", "nv12", "-c:v", f"{codec}_rkmpp", "-b:v", "12M", tmp / "out.mp4")
@@ -155,7 +172,9 @@ TESTS = [
     ("Decode", "HEVC, 10-bit", decode("hevc", "hevc-10.mp4", 10), {"upstream": NO_10BIT}),
     ("Decode", "VP9", decode("vp9", "vp9.webm"), {}),
     ("Decode", "VP9, 10-bit", decode("vp9", "vp9-10.webm", 10), {"upstream": NO_10BIT}),
-    ("Decode", "AV1", decode("av1", "av1.mp4"), {"upstream": NO_DECODER, "*": AV1}),
+    ("Decode", "AV1", decode("av1", "av1.mp4"), {"upstream": NO_DECODER}),
+    ("Decode", "AV1, 10-bit", decode("av1", "av1-10.mp4", 10), {"upstream": NO_DECODER}),
+    ("Decode", "AV1, corrupt: ends", ends("av1", "noise.ivf"), {"upstream": NO_DECODER, "*": SPINS}),
     ("Decode", "VP8", decode("vp8", "vp8.webm"), {"*": VDPU}),
     ("Decode", "MPEG-2", decode("mpeg2", "mpeg2.ts"), {"upstream": NO_DECODER, "*": VDPU}),
     ("Decode", "MPEG-4", decode("mpeg4", "mpeg4.mov"), {"upstream": NO_DECODER, "*": VDPU}),
@@ -174,6 +193,8 @@ TESTS = [
     ("Transcode on the hardware", "H.264 to HEVC", transcode("h264.mp4", "h264", "hevc"), {}),
     ("Transcode on the hardware", "H.264 to HEVC, 720p", transcode("h264.mp4", "h264", "hevc", SCALE, "scale=1280:720"),
      {"upstream": NO_RGA}),
+    ("Transcode on the hardware", "AV1 to H.264, 720p", transcode("av1.mp4", "av1", "h264", SCALE, "scale=1280:720"),
+     {"upstream": NO_DECODER}),
     ("Transcode on the hardware", "4K HEVC 10-bit to 1080p H.264, AFBC",
      transcode("hdr10-4k.mp4", "hevc", "h264", "scale_rkrga=-2:1080:format=nv12:afbc=1:async_depth=4", afbc=True,
                check=False, loops=5), {"upstream": NO_RGA}),

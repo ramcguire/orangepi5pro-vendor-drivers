@@ -128,6 +128,7 @@ media() {
 		ffmpeg $clip $hd -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 6M -pix_fmt yuv420p vp9.webm
 		ffmpeg $clip $hd -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 6M -pix_fmt yuv420p10le vp9-10.webm
 		ffmpeg $clip $hd -c:v libsvtav1 -preset 12 -pix_fmt yuv420p av1.mp4
+		ffmpeg $clip $hd -c:v libsvtav1 -preset 12 -pix_fmt yuv420p10le av1-10.mp4
 		ffmpeg $clip $hd -c:v libvpx -deadline realtime -cpu-used 8 -b:v 6M -pix_fmt yuv420p vp8.webm
 		ffmpeg $clip $hd -c:v mpeg2video -q:v 4 -pix_fmt yuv420p mpeg2.ts
 		ffmpeg $clip $hd -c:v mpeg4 -q:v 4 -pix_fmt yuv420p mpeg4.mov
@@ -148,6 +149,10 @@ media() {
 		ffprobe -v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets \
 			-of csv=p=0 "$name" | head -n 1 | tr -dc '0-9' > "$name.frames"
 	done
+	# Corrupt AV1, which software can't decode either: only noise.ivf is used.
+	ffmpeg -hide_banner -loglevel error -i av1.mp4 -c copy av1.ivf
+	"$here/tests/av1-corrupt.py" av1.ivf .
+	rm av1.ivf half.ivf ff.ivf
 }
 immich() {
 	local f
@@ -167,7 +172,7 @@ once ffmpeg-rockchip build_ffmpeg https://github.com/nyanmisaka/ffmpeg-rockchip 
 	mpp-jellyfin --enable-rkrga
 once jellyfin-immich unpack_jellyfin "$JELLYFIN_IMMICH" "$JELLYFIN_IMMICH_SHA256"
 once jellyfin unpack_jellyfin "$JELLYFIN" "$JELLYFIN_SHA256"
-once media media
+once media media "$(sha256sum "$here/tests/av1-corrupt.py")"
 once immich immich "$IMMICH"
 
 root=$tmp/root

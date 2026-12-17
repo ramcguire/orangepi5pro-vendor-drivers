@@ -73,7 +73,11 @@ def render(report):
     if rows:
         lines += [f"## Immich {report['versions']['IMMICH']}", "",
                   "Immich's own compose files with the `rkmpp` service, and its default settings with RKMPP selected: "
-                  "each video transcoded to 720p H.264.", "", "| Video | |", "| --- | :-: |",
+                  "each video transcoded to 720p H.264."
+                  + (" For the GPU, the same with the optional package and its three lines for OpenCL "
+                     "([README](../README.md#hdr-tone-mapping-on-the-gpu))."
+                     if any("GPU" in r["test"] for r in rows) else ""),
+                  "", "| Video | |", "| --- | :-: |",
                   *(f"| {cell(r['test'])} | {mark(r)} |" for r in rows), ""]
     if notes:
         lines += [*(f"{n}. {cell(note)}" for n, note in enumerate(notes, 1)), ""]
@@ -86,7 +90,8 @@ def render(report):
     lines += ["## How it's tested", "",
               "Decoded frames must be software's, bit for bit. Scaled and encoded ones must be close to software's "
               "(PSNR of 30 dB or more), except HDR's, whose frames are only counted. The decoders are chosen by name, and "
-              "Immich's log is checked, so software can't stand in unnoticed. `mise run compat` runs it all "
+              "Immich's log is checked, tone mapping filter included, so software can't stand in unnoticed. "
+              "`mise run compat` runs it all "
               "([development.md](development.md))."]
     return "\n".join(lines) + "\n"
 

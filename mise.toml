@@ -75,7 +75,7 @@ run = "{{vars.docker}} {{vars.builder}} tools/vendor-log.sh"
 [tasks.board-test]
 description = "Build the package, install it on the board and test it there (tests/board/board-test.sh); `-- --no-install` tests what's installed. OPI5_SSH is the ssh command, for root@ the board"
 run = [
-  "{{vars.armbian}} {{vars.builder}} tests/board/pack.sh",
+  "{{vars.armbian}} {{vars.builder}} tests/board/pack.sh /work/board-test",
   "{{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"mkdir -p opi5-board-test && cd opi5-board-test && rm -rf *.deb tests && tar -xf - && ./board-test.sh\" < out/board-test.tar",
 ]
 
