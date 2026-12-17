@@ -4,7 +4,7 @@ installed drivers, transcoding through MPP and RGA and machine learning on the N
 board sampled throughout. Then, if asked, reboots, each checked. With the optional GPU package,
 Immich gets the README's three lines for OpenCL, and HDR must be tone mapped on the GPU.
 
-  soak.py start [--hours H] [--reboots N] [--rknn-threads N] [--ocr-concurrency N]
+  soak.py start [--hours H] [--reboots N] [--rknn-threads N] [--ocr-concurrency N] [--bundled-librknnrt]
               check the board, start `run` as the opi5-soak unit, which outlives SSH, and return
   soak.py run [the same]
               the soak: start Immich, upload, then rounds of every transcode, smart search,
@@ -74,7 +74,8 @@ ML_ENVIRONMENT = {
 }
 
 # Immich's ML image bundles librknnrt 2.3.0, which times out this driver and froze the board;
-# 2.3.2 is mounted over it. Rockchip's licence is proprietary, so it's downloaded, not committed.
+# 2.3.2 is mounted over it, unless --bundled-librknnrt. Rockchip's licence is proprietary, so
+# it's downloaded, not committed.
 TOOLKIT = "https://raw.githubusercontent.com/airockchip/rknn-toolkit2/42aa1d426c0a9e0869b6374edba009f7208a1926/rknpu2"
 DOWNLOADS = {
     "librknnrt.so": (f"{TOOLKIT}/runtime/Linux/librknn_api/aarch64/librknnrt.so",
@@ -361,9 +362,9 @@ def edit_compose(text):
     return edited
 
 
-def override(text, version):
+def override(text, version, bundled):
     """Beside an Immich that's already here: other names and port, no restarts (after a reboot
-    either). The ML container gets the NPU's nodes and librknnrt 2.3.2."""
+    either). The ML container gets the NPU's nodes and librknnrt 2.3.2, unless bundled."""
     names = re.findall(r"^  ([\w-]+):\n    container_name:", text, re.M)
     lines = ["services:"]
     for name in names:
@@ -374,7 +375,8 @@ def override(text, version):
         if name == "immich-machine-learning":
             lines += [f"    image: ghcr.io/immich-app/immich-machine-learning:{version}-rknn",
                       "    devices:", "      - /dev/rknpu:/dev/rknpu", "      - /dev/dma_heap:/dev/dma_heap",
-                      "    volumes:", f"      - {STATE / 'librknnrt.so'}:/usr/lib/librknnrt.so:ro",
+                      *([] if bundled else
+                        ["    volumes:", f"      - {STATE / 'librknnrt.so'}:/usr/lib/librknnrt.so:ro"]),
                       "    environment:"] + [f'      {k}: "{v}"' for k, v in ML_ENVIRONMENT.items()]
     if "opi5-soak-immich-machine-learning" not in "\n".join(lines):
         raise Failed("docker-compose.yml has changed: no immich-machine-learning service")
@@ -420,7 +422,7 @@ def gpu_lines(text):
     return edited.replace("- /etc/OpenCL:/etc/OpenCL:ro", f"- /usr/share/{GPU_PACKAGE}/OpenCL:/etc/OpenCL:ro")
 
 
-def start_stack(gpu):
+def start_stack(gpu, bundled):
     version = re.search(r"^IMMICH=(\S+)", VERSIONS.read_text(), re.M)[1]
     STACK.mkdir(parents=True)
     for name in ("docker-compose.yml", "hwaccel.transcoding.yml", "hwaccel.ml.yml", "example.env"):
@@ -429,7 +431,7 @@ def start_stack(gpu):
             (STACK / name).write_bytes(response.read())
     text = (STACK / "docker-compose.yml").read_text()
     (STACK / "docker-compose.yml").write_text(edit_compose(text))
-    (STACK / "docker-compose.override.yml").write_text(override(text, version))
+    (STACK / "docker-compose.override.yml").write_text(override(text, version, bundled))
     if gpu:
         hwaccel = STACK / "hwaccel.transcoding.yml"
         hwaccel.write_text(gpu_lines(hwaccel.read_text()))
@@ -444,8 +446,12 @@ def start_stack(gpu):
     compose("up", "-d", "--wait", "--wait-timeout", "600", "redis", "database")
     compose("up", "-d", "--wait", "--wait-timeout", "900")
     inside = must("docker", "exec", ML, "sha256sum", "/usr/lib/librknnrt.so").split()[0]
-    if inside != DOWNLOADS["librknnrt.so"][1]:
+    if bundled:
+        runtime = f"its bundled librknnrt (sha256 {inside[:12]})"
+    elif inside != DOWNLOADS["librknnrt.so"][1]:
         raise Failed(f"the ML container's librknnrt.so is {inside[:12]}, not 2.3.2")
+    else:
+        runtime = "librknnrt 2.3.2"
     for key, value in ML_ENVIRONMENT.items():
         have = sh("docker", "exec", ML, "printenv", key).stdout.strip()
         if have != value:
@@ -456,7 +462,7 @@ def start_stack(gpu):
                     "-f", "lavfi", "-i", "nullsrc=d=0.1", "-f", "null", "-")
         if opencl.returncode:
             raise Failed(f"no OpenCL in the server container: {' / '.join(opencl.stderr.strip().splitlines()[-2:])}")
-    record("PASS", f"Immich {version} up, its ML on the NPU with librknnrt 2.3.2, "
+    record("PASS", f"Immich {version} up, its ML on the NPU with {runtime}, "
            + ", ".join(f"{k.removeprefix('MACHINE_LEARNING_')}={v}" for k, v in ML_ENVIRONMENT.items())
            + (", HDR tone mapped on the GPU with OpenCL" if gpu else ", HDR tone mapped on the CPU (no GPU package)"))
     return version
@@ -867,7 +873,8 @@ def start(args):
          f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}",
          "systemd-inhibit", "--what=sleep:idle", "--who=opi5-soak", "--why=the soak",
          sys.executable, Path(__file__).resolve(), "run", "--hours", args.hours, "--reboots", args.reboots,
-         "--rknn-threads", args.rknn_threads, "--ocr-concurrency", args.ocr_concurrency)
+         "--rknn-threads", args.rknn_threads, "--ocr-concurrency", args.ocr_concurrency,
+         *(["--bundled-librknnrt"] if args.bundled_librknnrt else []))
     for _ in range(30):
         time.sleep(1)
         if read_json(RUN / "status.json").get("state") == "running":
@@ -916,12 +923,13 @@ def run(args):
             if (STACK / "docker-compose.yml").exists():
                 sh(*COMPOSE, "down", "--volumes", "--remove-orphans", cwd=STACK)
             shutil.rmtree(STACK)
-        download("librknnrt.so")
+        if not args.bundled_librknnrt:
+            download("librknnrt.so")
         shutil.rmtree(INPUT, ignore_errors=True)
         INPUT.mkdir(parents=True)
         if isinstance(gpu, str):
             raise Failed(gpu)
-        data["immich"] = start_stack(gpu is True)
+        data["immich"] = start_stack(gpu is True, args.bundled_librknnrt)
         files = make_media()
         login(immich)
         configure(immich, args.ocr_concurrency)
@@ -1139,6 +1147,7 @@ def main():
         sub.add_argument("--reboots", type=int, default=0)
         sub.add_argument("--rknn-threads", type=int, default=2)
         sub.add_argument("--ocr-concurrency", type=int, default=0, help="0: Immich's default")
+        sub.add_argument("--bundled-librknnrt", action="store_true", help="Immich's 2.3.0, not 2.3.2")
     phases.add_parser("reboots").add_argument("count", type=int)
     for name in ("after-boot", "status", "stop", "report"):
         phases.add_parser(name)
