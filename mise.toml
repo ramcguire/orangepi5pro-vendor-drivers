@@ -88,6 +88,29 @@ run = [
   "{{vars.docker}} {{vars.builder}} -c \"tests/compat/table.py out/compat.json docs/compatibility.md && chown --reference=. docs/compatibility.md\"",
 ]
 
+[tasks.soak]
+description = "Start the soak on the board (tests/soak/): hours of Immich transcoding and machine learning on the NPU, sampled, with HDR tone mapped on the GPU if the GPU package is installed; `-- --hours H --reboots N` (default 6 h, no reboots). Returns once it runs: then soak-status, soak-report. Needs the package and Docker there; OPI5_SSH as for board-test"
+run = "tar -C tests -cf - soak compat/versions | {{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"systemctl is-active --quiet opi5-soak && echo a soak is running && exit 1; mkdir -p opi5-soak && cd opi5-soak && rm -rf ./* && tar -xf - && python3 soak/soak.py start\""
+
+[tasks.soak-status]
+description = "How far the soak on the board got"
+run = "{{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"python3 opi5-soak/soak/soak.py status\""
+
+[tasks.soak-stop]
+description = "Stop the soak after its current round, or its reboots after the next boot"
+run = "{{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"python3 opi5-soak/soak/soak.py stop\""
+
+[tasks.soak-reboots]
+description = "Reboot the board N times (`-- N`), checking the drivers after each boot; soak-report has the results"
+run = "{{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"python3 opi5-soak/soak/soak.py reboots\""
+
+[tasks.soak-report]
+description = "The soak's results, also kept in out/soak.json"
+run = [
+  "{{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"cat /var/lib/opi5-soak/run/report.json\" > out/soak.json",
+  "{{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"python3 opi5-soak/soak/soak.py report\"",
+]
+
 [tasks.shell]
 description = "A shell in the builder image: the repository in /src, the test kernel in /work/test-kernel"
 run = "{{vars.armbian}} --interactive --tty {{vars.builder}}"
