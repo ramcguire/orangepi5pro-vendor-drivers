@@ -11,7 +11,7 @@ steps {
   ["case_conflict"] = Builtins.check_case_conflict
   ["editorconfig"] = (Builtins.editorconfig_checker) {
     // Patches and the drivers keep their bytes.
-    exclude = List("uboot/**/*.patch", "drivers/**")
+    exclude = List("**/*.patch", "drivers/**")
   }
 }
 

@@ -1,0 +1,51 @@
+fix[av1d]: Drop OBUs the splitter cannot parse
+
+av1d_split_frame() breaks out of its loop on an OBU header it cannot
+parse, or one longer than the data, and returns 0 with nothing consumed.
+av1d_prepare() then leaves the packet where it was, so mpp_dec_parser
+retries the same bytes forever at 100% CPU, ignoring SIGTERM. Any
+corrupt or truncated AV1 stream hangs the decoder.
+
+Pass on the OBUs before the bad one; with none, return MPP_NOK and have
+av1d_prepare() drop the rest of the packet. Its "consumed < 0" case was
+dead before and set the remaining length wrong.
+
+---
+diff --git a/mpp/codec/dec/av1/av1d_api.c b/mpp/codec/dec/av1/av1d_api.c
+index 066d5e22..d5214fb1 100644
+--- a/mpp/codec/dec/av1/av1d_api.c
++++ b/mpp/codec/dec/av1/av1d_api.c
+@@ -191,7 +191,11 @@ MPP_RET av1d_prepare(void *ctx, MppPacket pkt, HalDecTask *task)
+         av1_ctx->new_frame = 1;
+     }
+ 
+-    pos += (consumed >= 0) ? consumed : length;
++    if (consumed < 0) {
++        consumed = length;
++        out_size = 0;
++    }
++    pos += consumed;
+ 
+     mpp_packet_set_pos(pkt, pos);
+     mpp_packet_set_length(pkt, length - consumed);
+diff --git a/mpp/codec/dec/av1/av1d_parser.c b/mpp/codec/dec/av1/av1d_parser.c
+index 6df4c013..f751aaa4 100644
+--- a/mpp/codec/dec/av1/av1d_parser.c
++++ b/mpp/codec/dec/av1/av1d_parser.c
+@@ -1298,8 +1298,14 @@ RK_S32 av1d_split_frame(Av1CodecContext *ctx,
+ 
+     while (ptr < end) {
+         RK_S32 len = av1_extract_obu(&obu, ptr, size);
+-        if (len < 0)
+-            break;
++        if (len < 0) {
++            /* Pass on the OBUs before the bad one; with none, the caller drops the rest */
++            *out_size = (RK_S32)(ptr - data);
++            if (ptr > data)
++                return ptr - data;
++            mpp_err_f("invalid OBU, dropping %d bytes\n", size);
++            return MPP_NOK;
++        }
+         if (obu.type == AV1_OBU_FRAME_HEADER || obu.type == AV1_OBU_FRAME ||
+             ((obu.type == AV1_OBU_TEMPORAL_DELIMITER || obu.type == AV1_OBU_METADATA ||
+               obu.type == AV1_OBU_SEQUENCE_HEADER) && ctx->frame_header))

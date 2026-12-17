@@ -1,0 +1,67 @@
+fix[av1d]: Drop OBUs the splitter cannot parse
+
+av1d_split_frame() breaks out of its loop on an OBU header it cannot
+parse, or one longer than the data, and returns 0 with nothing consumed.
+av1d_prepare() then leaves the packet where it was, so mpp_dec_parser
+retries the same bytes forever at 100% CPU, ignoring SIGTERM. Any
+corrupt or truncated AV1 stream hangs the decoder.
+
+Pass on the OBUs before the bad one; with none, return MPP_NOK and have
+av1d_prepare() drop the rest of the packet. Its "consumed < 0" case was
+dead before and set the remaining length wrong.
+
+---
+diff --git a/mpp/codec/dec/av1/av1d_api.c b/mpp/codec/dec/av1/av1d_api.c
+index 4e56da1f..36f727f2 100644
+--- a/mpp/codec/dec/av1/av1d_api.c
++++ b/mpp/codec/dec/av1/av1d_api.c
+@@ -174,7 +174,11 @@ MPP_RET av1d_prepare(void *ctx, MppPacket pkt, HalDecTask *task)
+         av1_ctx->is_new_frame = 1;
+     }
+ 
+-    pos += (consumed >= 0) ? consumed : length;
++    if (consumed < 0) {
++        consumed = length;
++        out_size = 0;
++    }
++    pos += consumed;
+ 
+     mpp_packet_set_pos(pkt, pos);
+     mpp_packet_set_length(pkt, length - consumed);
+diff --git a/mpp/codec/dec/av1/av1d_parser.c b/mpp/codec/dec/av1/av1d_parser.c
+index 59ef3684..f931449f 100644
+--- a/mpp/codec/dec/av1/av1d_parser.c
++++ b/mpp/codec/dec/av1/av1d_parser.c
+@@ -1454,7 +1454,7 @@ RK_S32 av1d_split_frame(Av1DecCtx *ctx,
+ 
+         err = av1d_read_obu_header(gb, &m_hdr);
+         if (err < 0)
+-            break;
++            goto bad_obu;
+         if (m_hdr.obu_has_size_field)
+             obu_size = m_hdr.obu_filed_size;
+         else
+@@ -1462,7 +1462,7 @@ RK_S32 av1d_split_frame(Av1DecCtx *ctx,
+ 
+         obu_length = mpp_get_bits_count(gb) / 8 + obu_size;
+         if (obu_length > (RK_U64)data_size)
+-            break;
++            goto bad_obu;
+ 
+         av1d_dbg(AV1D_DBG_STRMIN, "obu_type: %d, temporal_id: %d, spatial_id: %d, payload size: %d\n",
+                  m_hdr.obu_type, m_hdr.temporal_id, m_hdr.spatial_id, obu_size);
+@@ -1496,6 +1496,14 @@ RK_S32 av1d_split_frame(Av1DecCtx *ctx,
+ 
+     av1d_dbg_func("leave ctx %p\n", ctx);
+     return out_len;
++
++bad_obu:
++    /* Pass on the OBUs before the bad one; with none, the caller drops the rest */
++    *out_size = (RK_S32)(ptr - data);
++    if (ptr > data)
++        return ptr - data;
++    mpp_err_f("invalid OBU, dropping %d bytes\n", data_size);
++    return MPP_NOK;
+ }
+ 
+ MPP_RET av1d_get_frame_stream(Av1DecCtx *ctx, RK_U8 *buf, RK_S32 length)
