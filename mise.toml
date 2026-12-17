@@ -111,6 +111,14 @@ run = [
   "{{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"python3 opi5-soak/soak/soak.py report\"",
 ]
 
+[tasks.hls]
+description = "Start the realtime HLS playback test on the board (tests/soak/hls.py): every source and variant, several viewers, seeks that kill FFmpeg, and paused viewers. Returns once it runs: then hls-report. Needs the package, AV1 on and Docker there, and no soak running; OPI5_SSH as for board-test"
+run = "tar -C tests -cf - soak compat/versions | {{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"systemctl is-active --quiet opi5-soak && echo a soak or playback test is running && exit 1; mkdir -p opi5-hls && cd opi5-hls && rm -rf ./* && tar -xf - && python3 soak/hls.py start\""
+
+[tasks.hls-report]
+description = "The playback test's results"
+run = "{{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"python3 opi5-hls/soak/hls.py report\""
+
 [tasks.shell]
 description = "A shell in the builder image: the repository in /src, the test kernel in /work/test-kernel"
 run = "{{vars.armbian}} --interactive --tty {{vars.builder}}"
