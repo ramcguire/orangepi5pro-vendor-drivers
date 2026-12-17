@@ -7,9 +7,10 @@ Immich gets the README's three lines for OpenCL, and HDR must be tone mapped on 
   soak.py start [--hours H] [--reboots N] [--rknn-threads N] [--ocr-concurrency N] [--bundled-librknnrt]
               check the board, start `run` as the opi5-soak unit, which outlives SSH, and return
   soak.py run [the same]
-              the soak: start Immich, upload, then rounds of every transcode, smart search,
-              face detection and OCR again until the hours pass. Ends early on a kernel oops
-              or lockup, or when three rounds in a row don't drain. Then the checks, Immich
+              the soak: start Immich, check its ML runs on the NPU, upload, then rounds of every
+              transcode, smart search, face detection and OCR again until the hours pass. Ends
+              early on a kernel oops or lockup, a job error in Immich's log, a round without NPU
+              interrupts, or three rounds in a row that don't drain. Then the checks, Immich
               torn down, and the reboots if it passed
   soak.py reboots N
               reboot N times, checking the drivers after each boot (a boot unit does it)
@@ -73,7 +74,7 @@ ML_ENVIRONMENT = {
     "MACHINE_LEARNING_RKNN_THREADS": "2",  # --rknn-threads; Immich's default is 1
 }
 
-# Immich's ML image bundles librknnrt 2.3.0, which times out this driver and froze the board;
+# Immich's ML image bundles librknnrt 2.3.0, which froze the board with earlier builds of the driver;
 # 2.3.2 is mounted over it, unless --bundled-librknnrt. Rockchip's licence is proprietary, so
 # it's downloaded, not committed.
 TOOLKIT = "https://raw.githubusercontent.com/airockchip/rknn-toolkit2/42aa1d426c0a9e0869b6374edba009f7208a1926/rknpu2"
@@ -109,6 +110,10 @@ KERNEL_ERROR = re.compile(r"WARNING:|refcount_t:|UBSAN:|KASAN|DMA-API:|possible 
                           r"inconsistent lock state|suspicious RCU usage|"
                           r"\b(mpp|rkvdec\d?|rkvenc\d?|rga\d?|iommu|rknpu|mali)\b.*\b(fail\w*|error|timeout|fault)\b|"
                           r"RKNPU: soft reset", re.I)
+# Immich logs a job that threw, then counts it completed: an ML server answering 500 shows
+# only here, not in the failed jobs.
+IMMICH_ERROR = re.compile(r"Unable to run job handler|Machine learning request .*failed")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def lavfi(source):
@@ -517,6 +522,18 @@ def configure(immich, ocr_concurrency):
         raise Failed("machine learning isn't Immich's default any more")
 
 
+def probe_ml(immich):
+    """Smart search has the ML server encode the query, so an ML that fails or runs on the CPU
+    shows in minutes, not after the upload."""
+    before = npu_irqs()
+    status, data = immich.call("POST", "/search/smart", {"query": "a dog"}, timeout=900)
+    if status != 200:
+        raise Failed(f"smart search before the upload: HTTP {status}: {str(data)[:200]}")
+    if npu_irqs() == before:
+        raise Failed("smart search before the upload ran without NPU interrupts: the ML is on the CPU")
+    record("PASS", "smart search before the upload ran on the NPU")
+
+
 def upload(immich, path):
     boundary, stamp = uuid.uuid4().hex, "2026-01-01T00:00:00.000Z"
     fields = {"fileCreatedAt": stamp, "fileModifiedAt": stamp, "filename": path.name}
@@ -544,7 +561,7 @@ def parse_transcodes(text):
     def asset(name):
         return assets.setdefault(name, {"starts": [], "fallbacks": [], "done": 0, "tonemaps": []})
 
-    for line in re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines():
+    for line in ANSI.sub("", text).splitlines():
         if found := re.search(r"Transcoding video (\S+) (with(?:out)? .*)$", line):
             current = found[1]
             asset(current)["starts"].append(found[2].strip())
@@ -611,6 +628,10 @@ def irq_counts():
     return counts
 
 
+def npu_irqs():
+    return sum(count for name, count in irq_counts().items() if IRQS["NPU"] in name)
+
+
 class KernelLog:
     """The kernel log since the soak began, read through journald's cursor."""
 
@@ -631,6 +652,27 @@ class KernelLog:
                 self.errors.append(line.strip())
         self.fatal += fatal
         return fatal
+
+
+class ServerLog:
+    """Immich's job errors (IMMICH_ERROR), read since the last scan once `on`."""
+
+    def __init__(self):
+        self.on, self.since, self.errors = False, None, []
+
+    def scan(self):
+        if not self.on:
+            return []
+        now = time.time()
+        where = ["--since", f"{self.since:.3f}"] if self.since else []
+        result = sh("docker", "logs", *where, "--until", f"{now:.3f}", SERVER, timeout=120)
+        if result.returncode:
+            return []
+        self.since = now
+        new = [ANSI.sub("", line).strip() for line in (result.stdout + result.stderr).splitlines()
+               if IMMICH_ERROR.search(line)]
+        self.errors += new
+        return new
 
 
 # --- The checks ------------------------------------------------------------------------
@@ -891,7 +933,7 @@ def run(args):
     status = {"state": "running", "phase": "setup", "boot_id": boot_id(), "started": began, "hours": args.hours,
               "reboots": args.reboots, "gpu": gpu, "rounds": 0, "drained": 0, "kernel_fatal": 0, "kernel_errors": 0}
     lock, done = threading.Lock(), threading.Event()
-    layout, kernel = thermal_layout(), KernelLog(began)
+    layout, kernel, server = thermal_layout(), KernelLog(began), ServerLog()
     write_json(RUN / "layout.json", layout)
 
     def update(**changes):
@@ -903,10 +945,11 @@ def run(args):
         while True:
             now = sample(layout)
             append_json(RUN / "samples.jsonl", now)
-            fatal = kernel.scan()
+            fatal, errors = kernel.scan(), server.scan()
+            reason = f"kernel: {fatal[0][:160]}" if fatal else f"Immich: {errors[0][:160]}" if errors else None
             update(sample=now, kernel_fatal=len(kernel.fatal), kernel_errors=len(kernel.errors),
-                   **({"reason": f"kernel: {fatal[0][:160]}"} if fatal else {}))
-            if fatal:
+                   immich_errors=len(server.errors), **({"reason": reason} if reason else {}))
+            if reason:
                 done.set()
             if done.wait(INTERVAL):
                 return
@@ -930,15 +973,17 @@ def run(args):
         if isinstance(gpu, str):
             raise Failed(gpu)
         data["immich"] = start_stack(gpu is True, args.bundled_librknnrt)
+        server.on = True
         files = make_media()
         login(immich)
         configure(immich, args.ocr_concurrency)
+        probe_ml(immich)
         ids = {path.name: upload(immich, path)["id"] for path in files}
         record("PASS", f"uploaded {len(ids)} assets: {len(VIDEOS)} videos, {len(FACES)} with faces, the dog, filler")
         irq_before = irq_counts()
         first = time.monotonic()
         drained, queues = wait_drained(immich, QUEUES, SETUP_TIMEOUT, done)
-        if not drained:
+        if not drained and not done.is_set():
             raise Failed(f"the upload didn't drain in {SETUP_TIMEOUT} s: {pending(queues, QUEUES)}")
         record("PASS", f"the upload drained in {time.monotonic() - first:.0f} s")
 
@@ -949,18 +994,23 @@ def run(args):
             if (RUN / "stop").exists():
                 reason = "stopped"
                 break
-            before, began_round = failed_counts(immich.queues()), time.time()
+            before, began_round, npu_before = failed_counts(immich.queues()), time.time(), npu_irqs()
             problems = [p for p in map(immich.force, ROUND_QUEUES) if p]
             drained, queues = wait_drained(immich, QUEUES, ROUND_TIMEOUT, done)
             after = failed_counts(queues) if queues else before
             new = {q: c - before.get(q, 0) for q, c in after.items() if c > before.get(q, 0)}
             entry = {"number": status["rounds"] + 1, "started": round(began_round),
                      "seconds": round(time.time() - began_round), "drained": drained and not problems,
-                     "failed_new": new, "problems": problems, "idle": sample(layout) if drained else None}
+                     "failed_new": new, "problems": problems, "npu_irqs": npu_irqs() - npu_before,
+                     "idle": sample(layout) if drained else None}
             append_json(RUN / "rounds.jsonl", entry)
             update(rounds=entry["number"], drained=status["drained"] + entry["drained"])
-            print(f"round {entry['number']}: {'drained' if drained else 'NOT drained'} in {entry['seconds']} s"
+            print(f"round {entry['number']}: {'drained' if drained else 'NOT drained'} in {entry['seconds']} s, "
+                  f"NPU interrupts +{entry['npu_irqs']}"
                   + (f", failed {new}" if new else "") + (f", {'; '.join(problems)}" if problems else ""), flush=True)
+            if entry["drained"] and not entry["npu_irqs"]:
+                reason = f"round {entry['number']} drained without NPU interrupts: the ML is on the CPU"
+                break
             stuck = 0 if entry["drained"] else stuck + 1
             if stuck >= STUCK_ROUNDS:
                 reason = f"{STUCK_ROUNDS} rounds in a row didn't drain"
@@ -977,6 +1027,7 @@ def run(args):
         done.set()
         thread.join(timeout=60)
         kernel.scan()
+        server.scan()
         if STACK.exists():
             (RUN / "immich.log").write_text(server_log())
             sh(*COMPOSE, "down", "--volumes", "--remove-orphans", cwd=STACK, timeout=900)
@@ -984,15 +1035,16 @@ def run(args):
         shutil.rmtree(INPUT, ignore_errors=True)
         if started_docker:
             sh("systemctl", "stop", "docker.socket", "docker.service")
-        state = "failed" if kernel.fatal or (reason and reason != "stopped") else "stopped" if reason else "done"
+        state = ("failed" if kernel.fatal or server.errors or (reason and reason != "stopped")
+                 else "stopped" if reason else "done")
         update(state=state, phase="over", ended=time.time(), reason=status.get("reason") or reason,
-               kernel_fatal=len(kernel.fatal), kernel_errors=len(kernel.errors))
-        report_soak(status, kernel, data)
+               kernel_fatal=len(kernel.fatal), kernel_errors=len(kernel.errors), immich_errors=len(server.errors))
+        report_soak(status, kernel, server, data)
     if state == "done" and args.reboots and not any(s == "FAIL" for s, _ in results):
         begin_reboots(args.reboots)
 
 
-def report_soak(status, kernel, data):
+def report_soak(status, kernel, server, data):
     """The run's own checks, after Immich's (already in results), into report.json."""
     samples, rounds = read_jsonl(RUN / "samples.jsonl"), read_jsonl(RUN / "rounds.jsonl")
     hours = status["hours"]
@@ -1011,6 +1063,10 @@ def report_soak(status, kernel, data):
             failed[queue] = failed.get(queue, 0) + count
     record("FAIL" if failed else "PASS", "jobs failed during the rounds: "
            + (", ".join(f"{q} {c}" for q, c in sorted(failed.items())) or "none"))
+    record("FAIL" if server.errors else "PASS", f"Immich's log: {len(server.errors)} job errors"
+           + (f", first: {server.errors[0][:200]}" if server.errors else ""))
+    idle = [r["number"] for r in rounds if r["drained"] and not r.get("npu_irqs", 1)]
+    record("FAIL" if idle else "PASS", "rounds without NPU interrupts: " + (", ".join(map(str, idle)) or "none"))
     record("FAIL" if kernel.fatal else "PASS", f"kernel: {len(kernel.fatal)} oops, lockup or panic lines"
            + (f", first: {kernel.fatal[0][:200]}" if kernel.fatal else ""))
     record("FAIL" if kernel.errors else "PASS", f"kernel: {len(kernel.errors)} warnings or driver errors"
@@ -1104,7 +1160,8 @@ def status_phase(args):
     if sample_now:
         line += (f"; {max(sample_now['temps'] or [0]) / 1000:.0f} °C, "
                  f"{sample_now['mem_available_kb'] // 1024} MB available")
-    line += f"; kernel {status.get('kernel_fatal', 0)} fatal, {status.get('kernel_errors', 0)} errors"
+    line += (f"; kernel {status.get('kernel_fatal', 0)} fatal, {status.get('kernel_errors', 0)} errors"
+             f"; Immich {status.get('immich_errors', 0)} job errors")
     if status.get("reason"):
         line += f"; {status['reason']}"
     reboots = read_json(RUN / "reboots.json")
