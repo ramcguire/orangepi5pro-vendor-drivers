@@ -9,6 +9,8 @@ With Docker and [mise](https://mise.jdx.dev), on any OS. `mise tasks` lists ever
 | `dkms/gpu/` | The optional GPU package around kbase | `deb`, `dkms-check` |
 | `tests/board/` | Tests on the board, over ssh | `board-test` |
 | `tests/compat/` | FFmpeg and Immich on the board | `compat`, which writes `docs/compatibility.md` |
+| `tests/soak/` | Hours of Immich on the board | `soak`, `soak-status`, `soak-report` |
+| `userspace/mpp/` | A fix for MPP's AV1 parser, not yet upstream | none |
 | `uboot/` | Armbian's U-Boot with two patches | `uboot` |
 
 Clone with `--recurse-submodules`, or run `git submodule update --init`, for the GPU package. The board's tests use `ssh root@orangepi5pro.lan`; set `OPI5_SSH` in `mise.local.toml` for another.
@@ -18,3 +20,5 @@ Clone with `--recurse-submodules`, or run `git submodule update --init`, for the
 **kbase is ours too**, in [our fork](https://github.com/ramcguire/mali-dkms) of [ginkage/mali-dkms](https://github.com/ginkage/mali-dkms): fix it there, then move the submodule to the fix. Renovate leaves it alone.
 
 **Releasing.** Push a tag `vX.Y.Z` on `main`. Commits follow [Conventional Commits](https://www.conventionalcommits.org); `hk install` sets up the hooks.
+
+Why Rockchip's drivers and not mainline's, and what would change that: [mainline.md](mainline.md).
