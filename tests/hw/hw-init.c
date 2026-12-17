@@ -88,8 +88,10 @@ int main(void)
 	while (l && fgets(line, sizeof line, l)) {
 		line[strcspn(line, "\n")] = 0;
 		fd = open(line, O_RDONLY);
+		const char *params = strstr(line, "rk_vcodec") ? "av1=1" : "";
+
 		printf("hw-test: load %s %s\n", line,
-		       syscall(SYS_finit_module, fd, "", 0) ? strerror(errno) : "ok");
+		       syscall(SYS_finit_module, fd, params, 0) ? strerror(errno) : "ok");
 		close(fd);
 	}
 	sleep(3); /* let the async probes settle before we look for the nodes */
