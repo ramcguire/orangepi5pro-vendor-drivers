@@ -4,9 +4,9 @@ installed drivers, transcoding through MPP and RGA and machine learning on the N
 board sampled throughout. Then, if asked, reboots, each checked. With the optional GPU package,
 Immich gets the README's three lines for OpenCL, and HDR must be tone mapped on the GPU.
 
-  soak.py start [--hours H] [--reboots N]
+  soak.py start [--hours H] [--reboots N] [--rknn-threads N] [--ocr-concurrency N]
               check the board, start `run` as the opi5-soak unit, which outlives SSH, and return
-  soak.py run [--hours H] [--reboots N]
+  soak.py run [the same]
               the soak: start Immich, upload, then rounds of every transcode, smart search,
               face detection and OCR again until the hours pass. Ends early on a kernel oops
               or lockup, or when three rounds in a row don't drain. Then the checks, Immich
@@ -70,7 +70,7 @@ FFMPEG = "/usr/lib/jellyfin-ffmpeg/ffmpeg"
 # MODEL_REVISION v2 is the models Immich v4 uses; v3.4's compose file sets it too.
 ML_ENVIRONMENT = {
     "MACHINE_LEARNING_MODEL_REVISION": "v2",
-    "MACHINE_LEARNING_RKNN_THREADS": "2",  # Immich's default is 1; 2 runs two models on the NPU at once
+    "MACHINE_LEARNING_RKNN_THREADS": "2",  # --rknn-threads; Immich's default is 1
 }
 
 # Immich's ML image bundles librknnrt 2.3.0, which times out this driver and froze the board;
@@ -497,11 +497,14 @@ def login(immich):
     immich.key = immich.must("POST", "/api-keys", {"name": "soak", "permissions": ["all"]}, token=token)["secret"]
 
 
-def configure(immich):
+def configure(immich, ocr_concurrency):
     """Immich's defaults, but for RKMPP, and every video transcoded so H.264 is too."""
     config = immich.must("GET", "/system-config")
     config["ffmpeg"].update(accel="rkmpp", transcode="all")
+    if ocr_concurrency:
+        config["job"]["ocr"]["concurrency"] = ocr_concurrency
     config = immich.must("PUT", "/system-config", config)
+    record("PASS", f"OCR concurrency {config['job']['ocr']['concurrency']}")
     if config["ffmpeg"].get("accelDecode") is not True:
         raise Failed("hardware decoding isn't Immich's default any more")
     if not config["machineLearning"].get("enabled"):
@@ -863,7 +866,8 @@ def start(args):
     must("systemd-run", f"--unit={UNIT}", "--collect", "--quiet",
          f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}",
          "systemd-inhibit", "--what=sleep:idle", "--who=opi5-soak", "--why=the soak",
-         sys.executable, Path(__file__).resolve(), "run", "--hours", args.hours, "--reboots", args.reboots)
+         sys.executable, Path(__file__).resolve(), "run", "--hours", args.hours, "--reboots", args.reboots,
+         "--rknn-threads", args.rknn_threads, "--ocr-concurrency", args.ocr_concurrency)
     for _ in range(30):
         time.sleep(1)
         if read_json(RUN / "status.json").get("state") == "running":
@@ -875,6 +879,7 @@ def start(args):
 
 
 def run(args):
+    ML_ENVIRONMENT["MACHINE_LEARNING_RKNN_THREADS"] = str(args.rknn_threads)
     began, gpu = time.time(), gpu_state()
     status = {"state": "running", "phase": "setup", "boot_id": boot_id(), "started": began, "hours": args.hours,
               "reboots": args.reboots, "gpu": gpu, "rounds": 0, "drained": 0, "kernel_fatal": 0, "kernel_errors": 0}
@@ -919,7 +924,7 @@ def run(args):
         data["immich"] = start_stack(gpu is True)
         files = make_media()
         login(immich)
-        configure(immich)
+        configure(immich, args.ocr_concurrency)
         ids = {path.name: upload(immich, path)["id"] for path in files}
         record("PASS", f"uploaded {len(ids)} assets: {len(VIDEOS)} videos, {len(FACES)} with faces, the dog, filler")
         irq_before = irq_counts()
@@ -1132,6 +1137,8 @@ def main():
         sub = phases.add_parser(name)
         sub.add_argument("--hours", type=float, default=6)
         sub.add_argument("--reboots", type=int, default=0)
+        sub.add_argument("--rknn-threads", type=int, default=2)
+        sub.add_argument("--ocr-concurrency", type=int, default=0, help="0: Immich's default")
     phases.add_parser("reboots").add_argument("count", type=int)
     for name in ("after-boot", "status", "stop", "report"):
         phases.add_parser(name)
