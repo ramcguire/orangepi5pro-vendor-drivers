@@ -759,9 +759,11 @@ static int rga_request_scheduler_job_abort(struct rga_request *request)
 	    all_task_count == request->task_count)
 		return 1;
 
-	rga_err("request[%d] abort! finished %d failed %d left_running %d running_abort %d todo_abort %d\n",
-		request->id, request->finished_task_count, request->failed_task_count,
-		left_running_count, running_abort_count, todo_abort_count);
+	/* Not for every process that exits. */
+	if (running_abort_count)
+		rga_err("request[%d] abort! finished %d failed %d left_running %d running_abort %d todo_abort %d\n",
+			request->id, request->finished_task_count, request->failed_task_count,
+			left_running_count, running_abort_count, todo_abort_count);
 
 	return 0;
 }
