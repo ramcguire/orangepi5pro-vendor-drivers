@@ -34,6 +34,14 @@ unsigned int mpp_dev_debug;
 module_param(mpp_dev_debug, uint, 0644);
 MODULE_PARM_DESC(mpp_dev_debug, "bit switch for mpp debug information");
 
+/*
+ * opi5: MPP's AV1 parser spins forever on a malformed stream (userspace/mpp/), so AV1 is
+ * opt-in. Off, MPP sees no AV1 decoder and FFmpeg decodes AV1 in software.
+ */
+static bool av1;
+module_param(av1, bool, 0444);
+MODULE_PARM_DESC(av1, "decode AV1 in hardware (default off: see userspace/mpp/README.md)");
+
 static const char mpp_version[] = MPP_VERSION;
 
 static int mpp_init_grf(struct device_node *np,
@@ -444,7 +452,8 @@ static int mpp_service_probe(struct platform_device *pdev)
 	/* register sub drivers */
 	MPP_REGISTER_DRIVER(srv, RKVDEC2, rkvdec2);
 	MPP_REGISTER_DRIVER(srv, RKVENC2, rkvenc2);
-	MPP_REGISTER_DRIVER(srv, AV1DEC, av1dec);
+	if (av1)
+		MPP_REGISTER_DRIVER(srv, AV1DEC, av1dec);
 
 	dev_info(dev, "probe success\n");
 

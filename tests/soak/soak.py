@@ -51,6 +51,10 @@ UNIT = "opi5-soak"
 REBOOT_UNIT = Path("/etc/systemd/system/opi5-soak-reboot.service")
 PACKAGE = "orangepi5pro-vendor-drivers"
 CHECK = f"/usr/lib/{PACKAGE}/check"
+# AV1 is opt-in; the soak decodes it in hardware.
+AV1_PARAM = Path("/sys/module/rk_vcodec/parameters/av1")
+AV1_HOW = ("turn it on until the next boot with: echo 'options rk_vcodec av1=1' > /run/modprobe.d/opi5-av1.conf; "
+           f"{CHECK} reload")
 GPU_PACKAGE = f"{PACKAGE}-gpu"
 LIBMALI = "/usr/lib/aarch64-linux-gnu/libmali.so.1"
 GPU_LINES = re.compile(r"^( *)#- (/dev/mali0:|/etc/OpenCL:|/usr/lib/aarch64-linux-gnu/libmali\.so\.1:)(\S+).*$", re.M)
@@ -388,6 +392,13 @@ def make_env(example, values):
         else:
             lines.append(line)
     return "\n".join(lines + [f"{k}={v}" for k, v in values.items() if k not in done]) + "\n"
+
+
+def av1_on():
+    try:
+        return AV1_PARAM.read_text().strip() == "Y"
+    except OSError:
+        return False
 
 
 def gpu_state():
@@ -830,6 +841,8 @@ def preflight():
         problems.append("Immich needs Docker and its compose plugin")
     if not Path("/dev/rknpu").exists():
         problems.append("no /dev/rknpu")
+    if not av1_on():
+        problems.append(f"AV1 is off, the default: {AV1_HOW}")
     if isinstance(gpu := gpu_state(), str):
         problems.append(gpu)
     STATE.mkdir(parents=True, exist_ok=True)

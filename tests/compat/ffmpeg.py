@@ -27,7 +27,7 @@ STACKS = {
 
 VDPU = "needs the VDPU121 decoder, which has no driver here"
 SPINS = ("MPP's AV1 parser spins forever on an OBU it can't parse, before the hardware sees it: "
-         "fixed in userspace/mpp/, not yet in MPP")
+         "worked around in userspace/mpp/, not yet in MPP, and the reason AV1 is off by default")
 NO_DECODER = "FFmpeg has no rkmpp decoder for it"
 NO_10BIT = "FFmpeg's rkmpp decoders have no 10-bit format"
 NO_RGA = "FFmpeg has no RGA filters"

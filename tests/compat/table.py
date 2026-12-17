@@ -56,6 +56,8 @@ def render(report):
         f"What works through these drivers, tested on an Orange Pi 5 Pro on {report['date']}: "
         f"package {report['package']}, Armbian's kernel {report['kernel']}.", "",
         "✅ works in hardware, 🟡 decodes in software and encodes in hardware, ❌ doesn't work in hardware.", "",
+        "AV1 is decoded in hardware only when turned on ([README](../README.md#av1)), as it was here. "
+        "Off, the default, it's decoded in software.", "",
     ]
     if columns:
         lines += ["## FFmpeg", "", *(f"- **{title}**: {about}." for _, title, about in columns), "",

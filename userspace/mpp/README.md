@@ -1,9 +1,14 @@
-# MPP: the AV1 parser hang
+# MPP: a workaround for malformed AV1
 
-Rockchip's userspace MPP (`librockchip_mpp`) hangs on corrupt or truncated AV1. Its
-parser retries the same bytes forever at 100% CPU, and only SIGKILL ends it. Immich's
-FFmpeg decodes AV1 in hardware once our driver offers it, so a broken AV1 upload would
-hang an Immich transcode job. The kernel can't help: the loop never reaches the driver.
+Rockchip's userspace MPP (`librockchip_mpp`) hangs on malformed AV1, such as a corrupt or
+truncated upload. Its parser retries the same bytes forever at 100% CPU, ignoring SIGTERM,
+so only SIGKILL ends it. The loop never reaches the driver, so the kernel can't stop it.
+
+With AV1 decoded in hardware, one such file hangs its Immich transcode job until the
+container restarts. That's why the package leaves AV1 off by default
+([README](../../README.md#av1)). If you turn it on, these patches are the workaround until a
+fixed MPP ships: the parser gives up on an OBU it can't parse, so the decode ends in
+seconds instead of hanging.
 
 The patches fix it the same way on two bases:
 
@@ -27,7 +32,7 @@ cmake -B b -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TEST=OFF
 make -C b -j8 rockchip_mpp
 ```
 
-Then mount it over the container's copy (`.so.1` is a link to `.so.0`):
+Then mount it over the container's copy in `immich-server`'s `volumes` (`.so.1` is a link to `.so.0`):
 
 ```yaml
 volumes:
@@ -36,4 +41,5 @@ volumes:
 
 Built on the board (Debian trixie, like the container), it matches Immich's copy's soname,
 dependencies (libc, libm) and exports. Tested in `immich-server:v3.4.2`: corrupt clips end
-in seconds instead of hanging; AV1, HEVC and H.264 still decode bit-exact.
+in seconds instead of hanging; AV1, HEVC and H.264 still decode bit-exact. Rebuild it when
+Immich moves to another MPP commit, and drop the mount once Immich's own MPP has the fix.

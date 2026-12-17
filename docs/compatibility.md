@@ -6,6 +6,8 @@ What works through these drivers, tested on an Orange Pi 5 Pro on 2026-12-16: pa
 
 ✅ works in hardware, 🟡 decodes in software and encodes in hardware, ❌ doesn't work in hardware.
 
+AV1 is decoded in hardware only when turned on ([README](../README.md#av1)), as it was here. Off, the default, it's decoded in software.
+
 ## FFmpeg
 
 - **FFmpeg 9.1, Rockchip's MPP**: [FFmpeg](https://ffmpeg.org) built with `--enable-rkmpp` and Rockchip's own MPP 1.1.0.
@@ -69,7 +71,7 @@ Immich's own compose files with the `rkmpp` service, and its default settings wi
 
 1. FFmpeg's rkmpp decoders have no 10-bit format
 2. FFmpeg has no rkmpp decoder for it
-3. MPP's AV1 parser spins forever on an OBU it can't parse, before the hardware sees it: fixed in userspace/mpp/, not yet in MPP
+3. MPP's AV1 parser spins forever on an OBU it can't parse, before the hardware sees it: worked around in userspace/mpp/, not yet in MPP, and the reason AV1 is off by default
 4. needs the VDPU121 decoder, which has no driver here
 5. FFmpeg has no RGA filters
 6. only Jellyfin's FFmpeg has tonemapx

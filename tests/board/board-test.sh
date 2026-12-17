@@ -148,6 +148,36 @@ codecs() {
 	if [[ -n $ok ]]; then pass "3 decodes and scales at once, identical"; else fail "3 decodes and scales at once differ or failed: see log/codecs.log"; fi
 }
 
+# AV1 is opt-in. Off, av1_rkmpp must fail at once, even on a corrupt stream, so Immich decodes
+# in software. Then on until the next boot (/run/modprobe.d), for the tests below.
+av1_conf=/run/modprobe.d/opi5-board-test-av1.conf
+av1_param=/sys/module/rk_vcodec/parameters/av1
+av1_switch() {
+	local rc
+	if [[ $(< "$av1_param") == Y ]]; then
+		skip "AV1 off by default: it's turned on in /etc/modprobe.d"
+	elif [[ ! -x $ffmpeg || ! -f media/noise.ivf ]]; then
+		skip "AV1 off by default: no $ffmpeg or media/"
+	else
+		timeout -s KILL 30 "$ffmpeg" -nostdin -v error -c:v av1_rkmpp -i media/noise.ivf -f null - \
+			< /dev/null > log/av1-off.log 2>&1
+		rc=$? # 137: killed, hung
+		if [[ $rc -ne 0 && $rc -ne 137 ]] && grep -q 'Failed to init MPP context' log/av1-off.log; then
+			pass "AV1 off by default: av1_rkmpp refuses, exit $rc"
+		else
+			fail "AV1 off by default: av1_rkmpp exit $rc, see log/av1-off.log"
+		fi
+	fi
+	mkdir -p "${av1_conf%/*}"
+	echo "options rk_vcodec av1=1" > "$av1_conf"
+	if "$check" reload > log/av1-on.log 2>&1 && "$check" boot >> log/av1-on.log 2>&1 &&
+		[[ $(< "$av1_param") == Y ]]; then
+		pass "AV1 turned on"
+	else
+		fail "AV1 turned on: see log/av1-on.log"
+	fi
+}
+
 # The AV1 decoder's frames against software's (media/*.md5), with this MPP: <clip> <8 or 10>.
 av1_md5() {
 	local download=hwdownload,format=nv12,format=yuv420p
@@ -252,10 +282,12 @@ reloads() {
 }
 
 media=$(mktemp -d)
-trap 'rm -rf "$media"' EXIT
+# AV1 stays on until the modules next load.
+trap 'rm -rf "$media" "$av1_conf"' EXIT
 
 npu
 codecs
+av1_switch
 av1
 av1_resets
 still

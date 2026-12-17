@@ -18,7 +18,20 @@ Kernel updates rebuild the modules. If something is wrong at boot, the login mes
 
 ## Immich
 
-Follow [Immich's hardware transcoding guide](https://docs.immich.app/features/hardware-transcoding) with `rkmpp`. H.264, HEVC and VP9 are decoded and encoded in hardware. AV1, MPEG-4 and 10-bit video of 720p or less are decoded in software, and HDR is tone mapped on the CPU, or [the GPU](#hdr-tone-mapping-on-the-gpu).
+Follow [Immich's hardware transcoding guide](https://docs.immich.app/features/hardware-transcoding) with `rkmpp`. H.264, HEVC and VP9 are decoded and encoded in hardware. MPEG-4 and 10-bit video of 720p or less are decoded in software, as is AV1 unless [turned on](#av1), and HDR is tone mapped on the CPU, or [the GPU](#hdr-tone-mapping-on-the-gpu). What's tested, with which FFmpeg: [compatibility](docs/compatibility.md).
+
+### AV1
+
+Decoding AV1 in hardware is off by default. Rockchip's MPP library, which Immich's FFmpeg uses, hangs on some malformed AV1: the transcode never ends, and holds an Immich job until the container restarts. Off, Immich decodes AV1 in software, where a malformed file just fails, but each transcode takes about 5.5 of the 8 cores instead of under half of one.
+
+To turn it on:
+
+```sh
+echo 'options rk_vcodec av1=1' | sudo tee /etc/modprobe.d/orangepi5pro-vendor-drivers-av1.conf
+sudo reboot
+```
+
+`cat /sys/module/rk_vcodec/parameters/av1` then says `Y`. Delete the file and reboot to turn it off. Until Immich bundles a fixed MPP, [our patched build](userspace/mpp/README.md) works around the hang.
 
 ### HDR tone mapping on the GPU
 

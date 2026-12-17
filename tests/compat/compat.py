@@ -33,6 +33,11 @@ def main():
     boot = subprocess.run([f"/usr/lib/{PACKAGE}/check", "boot"], capture_output=True, text=True)
     if boot.returncode:
         sys.exit(f"the drivers aren't ready:\n{boot.stdout}{boot.stderr}")
+    # AV1 is opt-in; the table is of it turned on.
+    if output("cat", "/sys/module/rk_vcodec/parameters/av1") != "Y":
+        sys.exit("AV1 is off, the default. Turn it on until the next boot:\n"
+                 "  echo 'options rk_vcodec av1=1' > /run/modprobe.d/opi5-av1.conf\n"
+                 f"  /usr/lib/{PACKAGE}/check reload")
 
     try:
         stop_docker = immich.docker()
