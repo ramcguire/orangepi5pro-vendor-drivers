@@ -9,7 +9,7 @@ With Docker and [mise](https://mise.jdx.dev), on any OS. `mise tasks` lists ever
 | `dkms/gpu/` | The optional GPU package around kbase | `deb`, `dkms-check` |
 | `tests/board/` | Tests on the board, over ssh | `board-test` |
 | `tests/compat/` | FFmpeg and Immich on the board | `compat`, which writes `docs/compatibility.md` |
-| `tests/soak/` | Hours of Immich on the board, and its realtime HLS playback | `soak`, `soak-status`, `soak-report`; `hls`, `hls-report` |
+| `tests/soak/` | Immich's realtime HLS playback on the board; and hours of Immich, for big driver changes only | `hls`, `hls-report`; `soak`, `soak-status`, `soak-report` |
 | `userspace/mpp/` | A workaround for MPP's AV1 parser hang on malformed AV1, not yet upstream | none |
 | `uboot/` | Armbian's U-Boot with two patches | `uboot` |
 

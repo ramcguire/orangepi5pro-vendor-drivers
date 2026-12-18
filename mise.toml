@@ -89,7 +89,7 @@ run = [
 ]
 
 [tasks.soak]
-description = "Start the soak on the board (tests/soak/): hours of Immich transcoding and machine learning on the NPU, sampled, with HDR tone mapped on the GPU if the GPU package is installed; `-- --hours H --reboots N` (default 6 h, no reboots). Returns once it runs: then soak-status, soak-report. Needs the package and Docker there; OPI5_SSH as for board-test"
+description = "Only for big driver changes. Start the soak on the board (tests/soak/): hours of Immich transcoding and machine learning on the NPU, sampled, with HDR tone mapped on the GPU if the GPU package is installed; `-- --hours H --reboots N` (default 6 h, no reboots). Returns once it runs: then soak-status, soak-report. Needs the package and Docker there; OPI5_SSH as for board-test"
 run = "tar -C tests -cf - soak compat/versions | {{get_env(name='OPI5_SSH', default='ssh root@orangepi5pro.lan')}} \"systemctl is-active --quiet opi5-soak && echo a soak is running && exit 1; mkdir -p opi5-soak && cd opi5-soak && rm -rf ./* && tar -xf - && python3 soak/soak.py start\""
 
 [tasks.soak-status]
