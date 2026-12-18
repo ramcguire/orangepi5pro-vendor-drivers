@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Install the package beside this script and test the drivers on the hardware, as root on the
-# board (mise run board-test sends it there with the package and the abuse tests):
+# Install the package beside this script, and the GPU package beside it if that's installed,
+# and test the drivers on the hardware, as root on the board (mise run board-test sends it
+# there with the packages and the abuse tests):
 #
 #   ./board-test.sh [--no-install]    # --no-install: test what's installed, e.g. after a reboot
 #
@@ -58,9 +59,14 @@ if [[ ${1:-} != --no-install ]]; then
 	old=$(installed)
 	debs=("${name}"_*_all.deb)
 	[[ ${#debs[@]} -eq 1 && -f ${debs[0]} ]] || { echo "need one package beside the script" >&2; exit 2; }
-	mv "${debs[0]}" deb/
+	mv "${debs[0]}" "$name"-gpu_*_all.deb deb/ 2> /dev/null
+	install=("$PWD/deb/${debs[0]}")
+	# The GPU package wants the same version: installed, it's upgraded too, or apt removes it.
+	if [[ $(dpkg-query -W -f '${Status}' "$name-gpu" 2> /dev/null) == *installed ]]; then
+		install+=("$PWD/deb/$name-gpu_${debs[0]#"$name"_}")
+	fi
 	run install env DEBIAN_FRONTEND=noninteractive \
-		apt-get install -y --reinstall --allow-downgrades "$PWD/deb/${debs[0]}"
+		apt-get install -y --reinstall --allow-downgrades "${install[@]}"
 	[[ $failures -eq 0 ]] || finish
 	if grep -q 'reboot to apply' log/install.log; then
 		sync

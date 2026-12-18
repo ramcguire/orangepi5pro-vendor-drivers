@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the package, the abuse tests, rga2-planes.c, and for AV1 test clips and Rockchip's MPP
+# Build the packages, the abuse tests, rga2-planes.c, and for AV1 test clips and Rockchip's MPP
 # with our fix (userspace/mpp/), and pack them with board-test.sh into out/board-test.tar
 # (mise run board-test, in the builder image). The clips and MPP are kept in <dir> (default
 # work/board-test) until their inputs change.
@@ -11,7 +11,7 @@ source "$here/tests/compat/versions"
 dir=${1:-$here/work/board-test}
 mkdir -p "$dir"
 
-make -C "$here" deb
+make -C "$here" deb deb-gpu
 make -C "$here/tests/abuse"
 aarch64-linux-gnu-gcc -O2 -Wall -Wextra -Werror -static -pthread -o "$out/tests/rga2-planes" "$here/tests/board/rga2-planes.c"
 
@@ -44,7 +44,8 @@ if [[ $(cat "$dir/.done" 2> /dev/null) != "$stamp" ]]; then
 fi
 
 install -m 755 "$here/tests/board/board-test.sh" "$tmp/"
-install -m 644 "$out/orangepi5pro-vendor-drivers_$("$here/tools/version.sh")_all.deb" "$tmp/"
+install -m 644 "$out/orangepi5pro-vendor-drivers_$("$here/tools/version.sh")_all.deb" \
+	"$out/orangepi5pro-vendor-drivers-gpu_$("$here/tools/version.sh")_all.deb" "$tmp/"
 install -D -m 755 -t "$tmp/tests" "$out"/tests/*-abuse "$out"/tests/rga-kill "$out"/tests/rga-cache "$out/tests/rga2-planes"
 install -D -m 644 -t "$tmp/media" "$dir"/media/*
 install -D -m 644 "$dir/build/mpp/librockchip_mpp.so.0" "$tmp/mpp/librockchip_mpp.so.1"
