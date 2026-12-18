@@ -257,6 +257,15 @@ struct rga_session {
 	struct list_head kept;
 };
 
+/* opi5: a job's images, in the order its buffers are mapped */
+enum rga_channel {
+	RGA_CHANNEL_SRC,
+	RGA_CHANNEL_DST,
+	RGA_CHANNEL_SRC1,
+	RGA_CHANNEL_ELS,
+	RGA_CHANNELS,
+};
+
 struct rga_job_buffer {
 	union {
 		struct {
@@ -309,6 +318,9 @@ struct rga_job {
 	struct rga_job_buffer dst_buffer;
 	/* used by rga2 */
 	struct rga_job_buffer els_buffer;
+
+	/* opi5: the dma-bufs its fds named, until mapped */
+	struct dma_buf *dma_bufs[RGA_CHANNELS];
 
 	/* for rga2 virtual_address */
 	struct mm_struct *mm;
@@ -423,6 +435,12 @@ struct rga_request {
 	 * the memory mapping information of the current process.
 	 */
 	struct mm_struct *current_mm;
+
+	/*
+	 * opi5: the dma-bufs its tasks name by fd, got at submit: a commit
+	 * waiting on a fence runs in a kworker, which has no fds.
+	 */
+	struct dma_buf *(*dma_bufs)[RGA_CHANNELS];
 
 	struct rga_feature feature;
 	/* TODO: add some common work */

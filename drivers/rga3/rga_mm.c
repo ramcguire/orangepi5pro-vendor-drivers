@@ -1967,11 +1967,60 @@ static void rga_mm_put_channel_external_buffer(struct rga_job_buffer *job_buffer
 	job_buffer->ex_addr = NULL;
 }
 
+/* opi5: the images a job maps, by channel, or NULL. Submit gets their fds from this too. */
+static void rga_mm_channel_imgs(struct rga_req *req, struct rga_img_info_t *imgs[RGA_CHANNELS])
+{
+	imgs[RGA_CHANNEL_SRC] = req->render_mode != COLOR_FILL_MODE ? &req->src : NULL;
+	imgs[RGA_CHANNEL_DST] = &req->dst;
+	imgs[RGA_CHANNEL_SRC1] = req->render_mode != UPDATE_PALETTE_TABLE_MODE &&
+				 req->bsfilter_flag ? &req->pat : NULL;
+	imgs[RGA_CHANNEL_ELS] = req->render_mode == UPDATE_PALETTE_TABLE_MODE ? &req->pat : NULL;
+}
+
+void rga_mm_put_dma_bufs(struct dma_buf *dma_bufs[RGA_CHANNELS])
+{
+	int ch;
+
+	for (ch = 0; ch < RGA_CHANNELS; ch++) {
+		if (dma_bufs[ch])
+			dma_buf_put(dma_bufs[ch]);
+		dma_bufs[ch] = NULL;
+	}
+}
+
+int rga_mm_get_dma_bufs(struct rga_req *req, struct dma_buf *dma_bufs[RGA_CHANNELS])
+{
+	struct rga_img_info_t *imgs[RGA_CHANNELS];
+	struct dma_buf *dma_buf;
+	int ch;
+
+	if (req->handle_flag & 1 || DEBUGGER_EN(INTERNAL_MODE))
+		return 0;
+
+	rga_mm_channel_imgs(req, imgs);
+	for (ch = 0; ch < RGA_CHANNELS; ch++) {
+		if (!imgs[ch] || !imgs[ch]->yrgb_addr)
+			continue;
+
+		dma_buf = imgs[ch]->yrgb_addr > INT_MAX ? ERR_PTR(-EBADF) :
+			  dma_buf_get(imgs[ch]->yrgb_addr);
+		if (IS_ERR(dma_buf)) {
+			rga_err("%s dma_buf_get fail fd[%lu]\n",
+				__func__, (unsigned long)imgs[ch]->yrgb_addr);
+			rga_mm_put_dma_bufs(dma_bufs);
+			return -EINVAL;
+		}
+		dma_bufs[ch] = dma_buf;
+	}
+
+	return 0;
+}
+
 static int rga_mm_get_channel_external_buffer(int mmu_flag,
 					      struct rga_img_info_t *img_info,
+					      struct dma_buf **dma_buf,
 					      struct rga_job_buffer *job_buffer)
 {
-	struct dma_buf *dma_buf = NULL;
 	struct rga_external_buffer *external_buffer = NULL;
 
 	/* Default unsupported multi-planar format */
@@ -1982,16 +2031,17 @@ static int rga_mm_get_channel_external_buffer(int mmu_flag,
 	}
 
 	if (img_info->yrgb_addr) {
-		dma_buf = dma_buf_get(img_info->yrgb_addr);
-		if (IS_ERR(dma_buf)) {
-			rga_err("%s dma_buf_get fail fd[%lu]\n",
+		/* opi5: got at submit; the job holds it from here */
+		if (*dma_buf == NULL) {
+			rga_err("%s no dma-buf for fd[%lu]\n",
 				__func__, (unsigned long)img_info->yrgb_addr);
 			kfree(external_buffer);
 			return -EINVAL;
 		}
 
-		external_buffer->memory = (unsigned long)dma_buf;
+		external_buffer->memory = (unsigned long)*dma_buf;
 		external_buffer->type = RGA_DMA_BUFFER_PTR;
+		*dma_buf = NULL;
 	} else if (mmu_flag && img_info->uv_addr) {
 		external_buffer->memory = (uint64_t)img_info->uv_addr;
 		external_buffer->type = RGA_VIRTUAL_ADDRESS;
@@ -2026,65 +2076,30 @@ static void rga_mm_put_external_buffer(struct rga_job *job)
 
 static int rga_mm_get_external_buffer(struct rga_job *job)
 {
-	int ret = -EINVAL;
-	int mmu_flag;
+	static const char * const names[RGA_CHANNELS] = { "src0", "dst", "src1", "els" };
+	static const int mmu_bits[RGA_CHANNELS] = { 8, 10, 9, 11 };
+	struct rga_job_buffer *job_buffers[RGA_CHANNELS] = {
+		&job->src_buffer, &job->dst_buffer, &job->src1_buffer, &job->els_buffer,
+	};
+	struct rga_img_info_t *imgs[RGA_CHANNELS];
+	int ch, ret, mmu_flag;
 
-	struct rga_img_info_t *src0 = NULL;
-	struct rga_img_info_t *src1 = NULL;
-	struct rga_img_info_t *dst = NULL;
-	struct rga_img_info_t *els = NULL;
+	rga_mm_channel_imgs(&job->rga_command_base, imgs);
+	for (ch = 0; ch < RGA_CHANNELS; ch++) {
+		if (!imgs[ch])
+			continue;
 
-	if (job->rga_command_base.render_mode != COLOR_FILL_MODE)
-		src0 = &job->rga_command_base.src;
-
-	if (job->rga_command_base.render_mode != UPDATE_PALETTE_TABLE_MODE)
-		src1 = job->rga_command_base.bsfilter_flag ?
-		       &job->rga_command_base.pat : NULL;
-	else
-		els = &job->rga_command_base.pat;
-
-	dst = &job->rga_command_base.dst;
-
-	if (likely(src0)) {
-		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 8) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, src0, &job->src_buffer);
+		mmu_flag = (job->rga_command_base.mmu_info.mmu_flag >> mmu_bits[ch]) & 1;
+		ret = rga_mm_get_channel_external_buffer(mmu_flag, imgs[ch], &job->dma_bufs[ch],
+							 job_buffers[ch]);
 		if (ret < 0) {
-			rga_job_err(job, "Cannot get src0 channel buffer!\n");
+			rga_job_err(job, "Cannot get %s channel buffer!\n", names[ch]);
+			rga_mm_put_external_buffer(job);
 			return ret;
 		}
 	}
 
-	if (likely(dst)) {
-		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 10) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, dst, &job->dst_buffer);
-		if (ret < 0) {
-			rga_job_err(job, "Cannot get dst channel buffer!\n");
-			goto error_put_buffer;
-		}
-	}
-
-	if (src1) {
-		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 9) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, src1, &job->src1_buffer);
-		if (ret < 0) {
-			rga_job_err(job, "Cannot get src1 channel buffer!\n");
-			goto error_put_buffer;
-		}
-	}
-
-	if (els) {
-		mmu_flag = ((job->rga_command_base.mmu_info.mmu_flag >> 11) & 1);
-		ret = rga_mm_get_channel_external_buffer(mmu_flag, els, &job->els_buffer);
-		if (ret < 0) {
-			rga_job_err(job, "Cannot get els channel buffer!\n");
-			goto error_put_buffer;
-		}
-	}
-
 	return 0;
-error_put_buffer:
-	rga_mm_put_external_buffer(job);
-	return ret;
 }
 
 static void rga_mm_kept_release(struct kref *ref)
@@ -2197,22 +2212,16 @@ static void rga_mm_unmap_channel_job_buffer(struct rga_job *job,
 	job_buffer->page_table = NULL;
 }
 
-static int rga_mm_map_channel_job_buffer(struct rga_job *job,
-					 struct rga_img_info_t *img,
-					 struct rga_job_buffer *job_buffer,
-					 enum dma_data_direction dir,
-					 int write_flag)
+/* The job's mapping of a buffer on its core: the session's kept one, if it can keep it. */
+static struct rga_internal_buffer *rga_mm_job_mapping(struct rga_job *job,
+						      struct rga_external_buffer *ex_addr,
+						      int write_flag)
 {
 	int ret;
 	struct rga_internal_buffer *buffer = NULL;
-	struct rga_external_buffer *ex_addr = job_buffer->ex_addr;
 	/* Not RGA2's: without an IOMMU, a kept mapping would hold swiotlb bounce buffers. */
 	bool keep = READ_ONCE(keep_mappings) && job->session && ex_addr->type == RGA_DMA_BUFFER_PTR &&
 		    job->scheduler->data->mmu == RGA_IOMMU;
-
-	ret = rga_mm_check_phys(ex_addr, job->session);
-	if (ret < 0)
-		return ret;
 
 	if (keep) {
 		int size = rga_mm_external_size(ex_addr);
@@ -2226,27 +2235,84 @@ static int rga_mm_map_channel_job_buffer(struct rga_job *job,
 			keep = false;
 		}
 		if (buffer)
-			goto mapped;
+			return buffer;
 	}
 
 	buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
 	if (buffer == NULL) {
 		rga_job_err(job, "%s alloc internal_buffer error!\n", __func__);
-		return -ENOMEM;
+		return ERR_PTR(-ENOMEM);
 	}
 
 	ret = rga_mm_map_buffer(ex_addr, buffer, job, write_flag);
 	if (ret < 0) {
 		rga_job_err(job, "job buffer map failed!\n");
 		kfree(buffer);
-		return ret;
+		return ERR_PTR(ret);
 	}
 
 	buffer->session = job->session;
 	if (keep)
 		rga_mm_kept_add(job, buffer);
 
-mapped:
+	return buffer;
+}
+
+bool rga_mm_job_above_4g(struct rga_job *job, struct rga_scheduler_t *map_scheduler)
+{
+	struct rga_scheduler_t *scheduler = job->scheduler;
+	struct rga_img_info_t *imgs[RGA_CHANNELS];
+	struct rga_internal_buffer *buffer;
+	bool above = false;
+	int ch;
+
+	rga_mm_channel_imgs(&job->rga_command_base, imgs);
+	job->scheduler = map_scheduler;
+
+	for (ch = 0; ch < RGA_CHANNELS && !above; ch++) {
+		struct rga_external_buffer ex_addr = {
+			.memory = (unsigned long)job->dma_bufs[ch],
+			.type = RGA_DMA_BUFFER_PTR,
+		};
+
+		if (!job->dma_bufs[ch] || !imgs[ch])
+			continue;
+
+		ex_addr.memory_parm.width = imgs[ch]->vir_w;
+		ex_addr.memory_parm.height = imgs[ch]->vir_h;
+		ex_addr.memory_parm.format = imgs[ch]->format;
+
+		/* If it can't be mapped, the job's own mapping says why. */
+		buffer = rga_mm_job_mapping(job, &ex_addr, false);
+		if (IS_ERR(buffer))
+			continue;
+
+		above = !(buffer->mm_flag & RGA_MEM_UNDER_4G);
+		rga_mm_job_buffer_free(buffer);
+	}
+
+	job->scheduler = scheduler;
+	return above;
+}
+
+static int rga_mm_map_channel_job_buffer(struct rga_job *job,
+					 struct rga_img_info_t *img,
+					 struct rga_job_buffer *job_buffer,
+					 enum dma_data_direction dir,
+					 int write_flag)
+{
+	int ret;
+	struct rga_internal_buffer *buffer = NULL;
+	struct rga_external_buffer *ex_addr = job_buffer->ex_addr;
+
+	ret = rga_mm_check_phys(ex_addr, job->session);
+	if (ret < 0)
+		return ret;
+
+	buffer = rga_mm_job_mapping(job, ex_addr, write_flag);
+	if (IS_ERR(buffer))
+		return PTR_ERR(buffer);
+
 	if (DEBUGGER_EN(MM)) {
 		rga_job_log(job, "map buffer:\n");
 		rga_mm_dump_buffer(buffer);

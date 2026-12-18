@@ -26,7 +26,8 @@ enum job_flags {
 void rga_job_next(struct rga_scheduler_t *scheduler);
 void rga_job_next_work(struct work_struct *work);
 struct rga_job *rga_job_done(struct rga_scheduler_t *scheduler);
-int rga_job_commit(struct rga_req *rga_command_base, struct rga_request *request);
+int rga_job_commit(struct rga_req *rga_command_base, struct rga_request *request,
+		   struct dma_buf *dma_bufs[RGA_CHANNELS]);
 
 int rga_job_assign(struct rga_job *job);
 

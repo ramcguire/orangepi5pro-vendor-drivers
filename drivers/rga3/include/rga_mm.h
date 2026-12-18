@@ -56,6 +56,21 @@ void rga_mm_dump_buffer(struct rga_internal_buffer *dump_buffer);
 int rga_mm_map_job_info(struct rga_job *job);
 void rga_mm_unmap_job_info(struct rga_job *job);
 
+/*
+ * opi5: the dma-bufs a task names by fd, got by the process that submits it:
+ * a commit that waited on a fence runs in a kworker, which has none of its fds.
+ */
+int rga_mm_get_dma_bufs(struct rga_req *req, struct dma_buf *dma_bufs[RGA_CHANNELS]);
+void rga_mm_put_dma_bufs(struct dma_buf *dma_bufs[RGA_CHANNELS]);
+
+/*
+ * opi5: whether a dma-buf the job names by fd has pages above 4 GB, which RGA2
+ * can't reach, nor map: swiotlb can't bounce the system heap's 1 MB chunks.
+ * Read from its mapping on map_scheduler, an RGA3 core, which keeps it for
+ * the next job there. Sleeps; map_scheduler's power must be on.
+ */
+bool rga_mm_job_above_4g(struct rga_job *job, struct rga_scheduler_t *map_scheduler);
+
 int rga_mm_import_buffer(struct rga_external_buffer *external_buffer,
 			 struct rga_session *session);
 int rga_mm_release_buffer(uint32_t handle, struct rga_session *session);

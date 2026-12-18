@@ -18,6 +18,8 @@ static void rga_job_free(struct rga_job *job)
 	if (job->cmd_buf)
 		rga_dma_buf_pool_free(job->scheduler->cmd_buf_pool, job->cmd_buf);
 
+	rga_mm_put_dma_bufs(job->dma_bufs);
+
 	if (job->session)
 		rga_session_put(job->session);
 	kfree(job);
@@ -420,7 +422,43 @@ static struct rga_scheduler_t *rga_job_schedule(struct rga_job *job)
 	return scheduler;
 }
 
-int rga_job_commit(struct rga_req *rga_command_base, struct rga_request *request)
+/*
+ * opi5: imports above 4 GB are kept off RGA2 when the job is made, but a
+ * dma-buf named by fd was only mapped once RGA2 had the job, which failed.
+ * Check its mapping for RGA3 instead, which the job's next there reuses.
+ */
+static struct rga_scheduler_t *rga_job_schedule_under_4g(struct rga_job *job,
+							 struct rga_scheduler_t *scheduler)
+{
+	struct rga_scheduler_t *map_scheduler;
+	bool above;
+	int ch;
+
+	if (scheduler->data->mmu != RGA_MMU || rga_drvdata->map_scheduler_index < 0)
+		return scheduler;
+
+	map_scheduler = rga_drvdata->scheduler[rga_drvdata->map_scheduler_index];
+	if (map_scheduler->data->mmu != RGA_IOMMU)
+		return scheduler;
+
+	for (ch = 0; ch < RGA_CHANNELS && !job->dma_bufs[ch]; ch++)
+		;
+	if (ch == RGA_CHANNELS)
+		return scheduler;
+
+	if (rga_power_enable(map_scheduler) < 0)
+		return scheduler;
+	above = rga_mm_job_above_4g(job, map_scheduler);
+	rga_power_disable(map_scheduler);
+	if (!above)
+		return scheduler;
+
+	job->flags |= RGA_JOB_UNSUPPORT_RGA_MMU;
+	return rga_job_schedule(job);
+}
+
+int rga_job_commit(struct rga_req *rga_command_base, struct rga_request *request,
+		   struct dma_buf *dma_bufs[RGA_CHANNELS])
 {
 	int ret;
 	struct rga_job *job = NULL;
@@ -438,8 +476,14 @@ int rga_job_commit(struct rga_req *rga_command_base, struct rga_request *request
 	rga_session_get(request->session);
 	job->session = request->session;
 	job->mm = request->current_mm;
+	if (dma_bufs) {
+		memcpy(job->dma_bufs, dma_bufs, sizeof(job->dma_bufs));
+		memset(dma_bufs, 0, sizeof(job->dma_bufs));
+	}
 
 	scheduler = rga_job_schedule(job);
+	if (!IS_ERR(scheduler))
+		scheduler = rga_job_schedule_under_4g(job, scheduler);
 	if (IS_ERR(scheduler)) {
 		ret = PTR_ERR(scheduler);
 		goto err_free_job;
@@ -882,6 +926,41 @@ static int rga_request_wait(struct rga_request *request)
 	return ret;
 }
 
+static void rga_request_put_dma_bufs(struct rga_request *request)
+{
+	struct dma_buf *(*dma_bufs)[RGA_CHANNELS] = request->dma_bufs;
+	int i;
+
+	if (!dma_bufs)
+		return;
+
+	request->dma_bufs = NULL;
+	for (i = 0; i < request->task_count; i++)
+		rga_mm_put_dma_bufs(dma_bufs[i]);
+	kfree(dma_bufs);
+}
+
+static int rga_request_get_dma_bufs(struct rga_request *request)
+{
+	int i, ret;
+
+	rga_request_put_dma_bufs(request);
+
+	request->dma_bufs = kcalloc(request->task_count, sizeof(*request->dma_bufs), GFP_KERNEL);
+	if (!request->dma_bufs)
+		return -ENOMEM;
+
+	for (i = 0; i < request->task_count; i++) {
+		ret = rga_mm_get_dma_bufs(&request->task_list[i], request->dma_bufs[i]);
+		if (ret < 0) {
+			rga_request_put_dma_bufs(request);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
 int rga_request_commit(struct rga_request *request)
 {
 	int ret;
@@ -898,13 +977,17 @@ int rga_request_commit(struct rga_request *request)
 			rga_dump_req(request, req);
 		}
 
-		ret = rga_job_commit(req, request);
+		ret = rga_job_commit(req, request, request->dma_bufs ? request->dma_bufs[i] : NULL);
 		if (ret < 0) {
 			rga_req_err(request, "task[%d] job_commit failed.\n", i);
+			rga_request_put_dma_bufs(request);
 
 			return ret;
 		}
 	}
+
+	/* The jobs hold what they use. */
+	rga_request_put_dma_bufs(request);
 
 	if (request->sync_mode == RGA_BLIT_SYNC) {
 		ret = rga_request_wait(request);
@@ -1188,12 +1271,16 @@ int rga_request_submit(struct rga_request *request)
 	/* Unlock after ensuring that the current request will not be resubmitted. */
 	spin_unlock_irqrestore(&request->lock, flags);
 
+	ret = rga_request_get_dma_bufs(request);
+	if (ret < 0)
+		goto err_abort_request;
+
 	if (request->sync_mode == RGA_BLIT_ASYNC) {
 		release_fence = rga_dma_fence_alloc();
 		if (IS_ERR_OR_NULL(release_fence)) {
 			ret = IS_ERR(release_fence) ? PTR_ERR(release_fence) : -EFAULT;
 			rga_req_err(request, "Can not alloc release fence!, ret = %d\n", ret);
-			goto err_abort_request;
+			goto err_put_current_mm;
 		}
 
 		request->current_mm = rga_request_get_current_mm(request);
@@ -1247,6 +1334,8 @@ export_release_fence_fd:
 err_put_current_mm:
 	rga_request_put_current_mm(request->current_mm);
 	request->current_mm = NULL;
+	/* Not before: a running request's commit may be waiting with them. */
+	rga_request_put_dma_bufs(request);
 
 err_abort_request:
 	rga_request_release_abort(request, ret);
@@ -1275,6 +1364,9 @@ int rga_request_free(struct rga_request *request)
 
 	request_manager->request_count--;
 	idr_remove(&request_manager->request_idr, request->id);
+
+	/* Its commit has put them, unless it never ran. */
+	rga_request_put_dma_bufs(request);
 
 	spin_lock_irqsave(&request->lock, flags);
 
