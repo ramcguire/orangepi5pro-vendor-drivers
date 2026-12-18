@@ -68,7 +68,7 @@ SERVER = "opi5-soak-immich-server"
 ML = "opi5-soak-immich-machine-learning"
 FFMPEG = "/usr/lib/jellyfin-ffmpeg/ffmpeg"
 # The ML service's settings, set in the override and checked in the running container.
-# MODEL_REVISION v2 is the models Immich v4 uses; v3.4's compose file sets it too.
+# MODEL_REVISION v2 is Immich v4's default, pinned so the models stay the same.
 ML_ENVIRONMENT = {
     "MACHINE_LEARNING_MODEL_REVISION": "v2",
     "MACHINE_LEARNING_RKNN_THREADS": "2",  # --rknn-threads; Immich's default is 1
@@ -110,8 +110,7 @@ KERNEL_ERROR = re.compile(r"WARNING:|refcount_t:|UBSAN:|KASAN|DMA-API:|possible 
                           r"inconsistent lock state|suspicious RCU usage|"
                           r"\b(mpp|rkvdec\d?|rkvenc\d?|rga\d?|iommu|rknpu|mali)\b.*\b(fail\w*|error|timeout|fault)\b|"
                           r"RKNPU: soft reset", re.I)
-# Immich logs a job that threw, then counts it completed: an ML server answering 500 shows
-# only here, not in the failed jobs.
+# Immich logs a job that threw. Since v4 it also counts it failed; the log says why.
 IMMICH_ERROR = re.compile(r"Unable to run job handler|Machine learning request .*failed")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 

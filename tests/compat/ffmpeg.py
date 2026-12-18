@@ -204,9 +204,11 @@ TESTS = [
 ]
 
 
-def run():
+def run(versions):
     """One result per stack and test; compat.py prints and saves them."""
     for stack, family in STACKS.items():
+        if stack == "jellyfin" and versions["JELLYFIN"] == versions["JELLYFIN_IMMICH"]:
+            continue  # Immich's, tested as jellyfin-immich
         ffmpeg = HERE / "stacks" / stack / "ffmpeg"
         for group, name, test, limits in TESTS:
             why = limits.get(family) or limits.get("*")

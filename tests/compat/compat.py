@@ -62,7 +62,7 @@ def main():
             report["results"].append(result)
 
     try:
-        record(ffmpeg.run())
+        record(ffmpeg.run(versions))
         record(immich.run(versions["IMMICH"]))
     finally:
         if stop_docker:

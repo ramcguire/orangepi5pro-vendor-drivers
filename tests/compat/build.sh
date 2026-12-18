@@ -171,12 +171,17 @@ once ffmpeg build_ffmpeg $upstream "$FFMPEG" mpp-jellyfin
 once ffmpeg-rockchip build_ffmpeg https://github.com/nyanmisaka/ffmpeg-rockchip "$FFMPEG_ROCKCHIP_COMMIT" \
 	mpp-jellyfin --enable-rkrga
 once jellyfin-immich unpack_jellyfin "$JELLYFIN_IMMICH" "$JELLYFIN_IMMICH_SHA256"
-once jellyfin unpack_jellyfin "$JELLYFIN" "$JELLYFIN_SHA256"
+stacks="ffmpeg ffmpeg-rockchip-mpp ffmpeg-rockchip jellyfin-immich"
+# Tested once while Immich has Jellyfin's newest.
+if [ "$JELLYFIN" != "$JELLYFIN_IMMICH" ]; then
+	once jellyfin unpack_jellyfin "$JELLYFIN" "$JELLYFIN_SHA256"
+	stacks+=" jellyfin"
+fi
 once media media "$(sha256sum "$here/tests/av1-corrupt.py")"
 once immich immich "$IMMICH"
 
 root=$tmp/root
-for s in ffmpeg ffmpeg-rockchip-mpp ffmpeg-rockchip jellyfin-immich jellyfin; do
+for s in $stacks; do
 	install -D -m 755 "$dir/$s/ffmpeg" "$root/stacks/$s/ffmpeg"
 done
 # compat.py's own, to check the results with.

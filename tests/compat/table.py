@@ -17,6 +17,10 @@ def stacks(v):
     """(stack, column title, description)"""
     ffmpeg, rockchip = v["FFMPEG"].lstrip("n"), v["FFMPEG_ROCKCHIP"]
     ours, newest = v["JELLYFIN_IMMICH"].lstrip("v"), v["JELLYFIN"].lstrip("v")
+    jellyfin = [("jellyfin-immich", f"jellyfin-ffmpeg {ours}", f"Jellyfin's FFmpeg, the version in Immich {v['IMMICH']}"),
+                ("jellyfin", f"jellyfin-ffmpeg {newest}", "Jellyfin's newest")]
+    if ours == newest:
+        jellyfin = [(*jellyfin[0][:2], f"{jellyfin[0][2]}, and Jellyfin's newest")]
     return [
         ("ffmpeg-rockchip-mpp", f"FFmpeg {ffmpeg}, Rockchip's MPP",
          f"[FFmpeg](https://ffmpeg.org) built with `--enable-rkmpp` and Rockchip's own MPP {v['ROCKCHIP_MPP']}"),
@@ -26,8 +30,7 @@ def stacks(v):
         ("ffmpeg-rockchip", f"ffmpeg-rockchip {rockchip}",
          f"[ffmpeg-rockchip](https://github.com/nyanmisaka/ffmpeg-rockchip) (`{v['FFMPEG_ROCKCHIP_COMMIT'][:12]}`) with "
          f"Jellyfin's MPP and [librga](https://github.com/nyanmisaka/rk-mirrors/tree/{v['JELLYFIN_RGA']})"),
-        ("jellyfin-immich", f"jellyfin-ffmpeg {ours}", f"Jellyfin's FFmpeg, the version in Immich {v['IMMICH']}"),
-        ("jellyfin", f"jellyfin-ffmpeg {newest}", "Jellyfin's newest"),
+        *jellyfin,
     ]
 
 

@@ -21,12 +21,13 @@ Neither is upstream or packaged yet.
 
 ## Immich
 
-Build the library at the commit Immich bundles. v3.4.2's `librockchip_mpp` reports
-`a9380ef`; Jellyfin doesn't pin it, so check each Immich release:
+Build the library at the commit Immich bundles. v4.0.0's `librockchip_mpp` (jellyfin-ffmpeg
+8.1.3-2) reports `848b885`, v3.4.2's `a9380ef`; Jellyfin doesn't pin it, so check each Immich
+release:
 
 ```sh
 git init mpp && cd mpp
-git fetch --depth=1 https://github.com/nyanmisaka/rk-mirrors.git a9380ef333102ac318628f83b5f7a460d377749e
+git fetch --depth=1 https://github.com/nyanmisaka/rk-mirrors.git 848b885f95587994a53216e435f650041a894e31
 git checkout FETCH_HEAD && git apply ../jellyfin-mpp-next.patch
 cmake -B b -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TEST=OFF
 make -C b -j8 rockchip_mpp
