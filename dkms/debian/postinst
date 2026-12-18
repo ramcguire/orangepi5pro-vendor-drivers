@@ -1,6 +1,7 @@
 #!/bin/sh
 # DKMS builds the drivers now, and for later kernels as their headers install. The overlays
-# go in Armbian's user_overlays, and a unit checks at boot that the modules loaded.
+# go in Armbian's user_overlays, and a unit checks at boot that the modules loaded. A reboot
+# loads them.
 set -e
 env=/boot/armbianEnv.txt
 packages="@PACKAGES@"
@@ -11,19 +12,9 @@ if [ "$1" = configure ]; then
 	for pkg in $packages; do
 		/usr/lib/dkms/common.postinst "$pkg" @VERSION@ "" "" "$2"
 	done
-	changed=
-	sums=/run/orangepi5pro-vendor-drivers.overlays
 	if [ -f $env ]; then
 		# shellcheck disable=SC2086
 		user_overlays $overlays
-		# An upgrade that changed an overlay's contents, against preinst's sum.
-		if [ -f $sums ]; then
-			for o in $overlays; do
-				cat "/boot/overlay-user/$o.dtbo" 2> /dev/null || true
-			done | md5sum | cmp -s - $sums || changed=1
-			rm -f $sums
-		fi
-		[ -z "$changed" ] || echo "the overlays changed: reboot to apply them"
 	else
 		echo "no $env (not Armbian?): apply /boot/overlay-user/*.dtbo yourself"
 	fi
@@ -33,11 +24,6 @@ if [ "$1" = configure ]; then
 	# The boot check; and a warning now if DKMS didn't build them for the running kernel.
 	systemctl enable orangepi5pro-vendor-drivers.service 2> /dev/null || true
 	/usr/lib/orangepi5pro-vendor-drivers/check kernel "$(uname -r)"
-	# An upgrade's modules now, rather than at the next boot; not while the running device
-	# tree is the old overlays'.
-	if [ -z "$changed" ]; then
-		/usr/lib/orangepi5pro-vendor-drivers/check reload
-	else
-		echo "not reloading the modules until then"
-	fi
+	# Not swapped while running: a module unloaded under a process's fence can crash the kernel.
+	/usr/lib/orangepi5pro-vendor-drivers/check installed
 fi

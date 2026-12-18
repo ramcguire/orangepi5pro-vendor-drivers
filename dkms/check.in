@@ -3,14 +3,15 @@
 #
 #   check kernel <version>   # after a kernel or its headers install: did DKMS build them?
 #   check boot               # at boot: are they loaded, and the installed build?
-#   check reload             # after an upgrade: swap the loaded modules for the new build
+#   check installed          # from a postinst: ask for a reboot, unless this build is loaded
+#   check reload             # swap the loaded modules for this build (an upgrade doesn't)
 #
 # A kernel the drivers didn't build for boots without them: mainline's drivers are
 # blacklisted or their nodes disabled, so the NPU, codecs and RGA are just
 # gone. kernel only warns, and never fails the install. boot logs errors, writes the
 # login message (/run/motd.d) and fails the unit. boot also checks that each core has its
 # driver, the devices' groups, and that MPP can allocate. reload leaves a module in use, or
-# one DKMS didn't build, as it is.
+# one DKMS didn't build, as it is, and unloads none while a process holds a fence.
 version=@VERSION@
 packages="@PACKAGES@"
 # The GPU package (orangepi5pro-vendor-drivers-gpu) adds kbase, in panthor's place, once its
@@ -21,6 +22,7 @@ installed | half-configured) gpu=1 packages="$packages valhall-kbase" ;;
 esac
 modules=$(echo "$packages" | tr - _)
 motd=/run/motd.d/orangepi5pro-vendor-drivers
+reboot=/run/reboot-required # Debian Policy 9.12
 
 kernel() {
 	kver=$1 missing=
@@ -155,8 +157,39 @@ no libmali (/usr/lib/aarch64-linux-gnu/libmali.so.1): Immich can't use the GPU, 
 	return 1
 }
 
+# kured and unattended-upgrades reboot on the flag, so not for a module that isn't built for
+# this kernel: it would be missing after the reboot.
+installed() {
+	kver=$(uname -r) pending='' built=1
+	for mod in $modules; do
+		[ "$(cat "/sys/module/$mod/parameters/opi5_version" 2> /dev/null)" = "$version" ] || pending=1
+		[ "$(modinfo -k "$kver" -F opi5_version "$mod" 2> /dev/null)" = "$version" ] || built=
+	done
+	[ -n "$pending" ] || return 0
+	echo "reboot to load the drivers"
+	[ -n "$built" ] || return 0
+	pkg=${DPKG_MAINTSCRIPT_PACKAGE:-orangepi5pro-vendor-drivers}
+	touch $reboot
+	grep -Fqsx "$pkg" $reboot.pkgs || echo "$pkg" >> $reboot.pkgs
+}
+
+# This build is loaded after all: drop our request, and the flag if nobody else wants it.
+loaded_now() {
+	grep -Eqsx 'orangepi5pro-vendor-drivers(-gpu)?' $reboot.pkgs || return 0
+	sed -i -E '/^orangepi5pro-vendor-drivers(-gpu)?$/d' $reboot.pkgs
+	[ -s $reboot.pkgs ] || rm -f $reboot $reboot.pkgs
+}
+
 reload() {
 	kver=$(uname -r) all=1
+	# A fence fd can outlive the device's, and kbase's crash the kernel once their module is gone.
+	fence=$(find /proc/[0-9]*/fd -lname 'anon_inode:sync_file' -print -quit 2> /dev/null)
+	if [ -n "$fence" ]; then
+		pid=${fence#/proc/}
+		pid=${pid%%/*}
+		echo "$(cat "/proc/$pid/comm" 2> /dev/null) ($pid) holds a fence: stop it and run $0 reload, or reboot"
+		return 1
+	fi
 	for mod in $modules; do
 		if [ ! -d "/sys/module/$mod" ]; then
 			all=
@@ -173,13 +206,16 @@ reload() {
 			echo "$mod $version didn't load: see the kernel log"
 		fi
 	done
+	[ -n "$all" ] || return 0
+	loaded_now
 	# A login message from boot would still say to reboot.
-	[ -z "$all" ] || [ ! -f "$motd" ] || boot > /dev/null || true
+	[ ! -f "$motd" ] || boot > /dev/null || true
 }
 
 case ${1:-} in
 kernel) kernel "${2:?kernel version}" || true ;;
 boot) boot ;;
+installed) installed ;;
 reload) reload ;;
-*) sed -n '2,6p' "$0" >&2; exit 2 ;;
+*) sed -n '2,7p' "$0" >&2; exit 2 ;;
 esac

@@ -65,14 +65,17 @@ if [[ ${1:-} != --no-install ]]; then
 	if [[ $(dpkg-query -W -f '${Status}' "$name-gpu" 2> /dev/null) == *installed ]]; then
 		install+=("$PWD/deb/$name-gpu_${debs[0]#"$name"_}")
 	fi
+	overlays=$(cat /boot/overlay-user/*.dtbo 2> /dev/null | md5sum)
 	run install env DEBIAN_FRONTEND=noninteractive \
 		apt-get install -y --reinstall --allow-downgrades "${install[@]}"
 	[[ $failures -eq 0 ]] || finish
-	if grep -q 'reboot to apply' log/install.log; then
+	if [[ $(cat /boot/overlay-user/*.dtbo 2> /dev/null | md5sum) != "$overlays" ]]; then
 		sync
 		echo "Not tested yet: the overlays changed. Reboot, then run this again with --no-install."
 		exit 3
 	fi
+	# An upgrade doesn't swap the loaded modules: the tests below want the new build.
+	run reloaded "$check" reload
 fi
 
 # The installed build is loaded, with the devices' permissions.
@@ -285,7 +288,7 @@ together() {
 reloads() {
 	local n
 	for n in 1 2 3 4 5; do
-		if ! "$check" reload > log/reload.log 2>&1 || grep -qE "in use|didn't load|isn't built" log/reload.log ||
+		if ! "$check" reload > log/reload.log 2>&1 || grep -qE "in use|didn't load|isn't built|holds a fence" log/reload.log ||
 			! "$check" boot >> log/reload.log 2>&1; then
 			fail "module reload $n of 5:"
 			sed 's/^/     /' log/reload.log

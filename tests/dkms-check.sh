@@ -133,15 +133,13 @@ make -s -C "$here" deb deb-gpu OUT="$out" VERSION="$v" > /dev/null
 ours=$out/${name}_${v}_all.deb
 apt-get install -y -qq "$ours" > "$check/install.log" 2>&1 || { cat "$check/install.log" >&2; exit 1; }
 echo "${ours##*/}: installed"
-grep -q "reboot to apply" "$check/install.log" || { status=1; echo "install: no reboot notice"; }
-# Nothing changed: no notice, and the modules reload.
+grep -q "reboot to load the drivers" "$check/install.log" || { status=1; echo "install: no reboot notice"; }
 apt-get install -y -qq --reinstall "$ours" > "$check/reinstall.log" 2>&1 ||
 	{ cat "$check/reinstall.log" >&2; exit 1; }
-! grep -q "reboot to apply" "$check/reinstall.log" || { status=1; echo "reinstall: a reboot notice"; }
 gpu_deb=$out/${name}-gpu_${v}_all.deb
 apt-get install -y -qq "$gpu_deb" > "$check/install-gpu.log" 2>&1 || { cat "$check/install-gpu.log" >&2; exit 1; }
 echo "${gpu_deb##*/}: installed"
-grep -q "reboot to give the GPU to kbase" "$check/install-gpu.log" || { status=1; echo "install-gpu: no reboot notice"; }
+grep -q "reboot to load the drivers" "$check/install-gpu.log" || { status=1; echo "install-gpu: no reboot notice"; }
 
 for kernel in "${kernels[@]}"; do
 	logs=$check/$kernel

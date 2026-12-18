@@ -14,7 +14,7 @@ sudo apt install ./orangepi5pro-vendor-drivers.deb
 sudo reboot
 ```
 
-Kernel updates rebuild the modules. If something is wrong at boot, the login message says what. `apt remove` undoes it all.
+Kernel updates rebuild the modules, and an upgrade of this package loads at the next reboot. If something is wrong at boot, the login message says what. `apt remove` undoes it all.
 
 ## Immich
 

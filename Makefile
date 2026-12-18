@@ -81,9 +81,9 @@ deb: src $(dtbos)
 	install -D -m 644 dkms/$(NAME).service $(root)/usr/lib/systemd/system/$(NAME).service
 	install -d $(root)/boot/overlay-user $(root)/DEBIAN
 	install -m 644 $(dtbos) $(root)/boot/overlay-user/
-	$(foreach f,control preinst postinst prerm,\
+	$(foreach f,control postinst prerm,\
 		$(fill) dkms/debian/$(f) > $(root)/DEBIAN/$(f) &&) true
-	chmod 755 $(root)/DEBIAN/preinst $(root)/DEBIAN/postinst $(root)/DEBIAN/prerm
+	chmod 755 $(root)/DEBIAN/postinst $(root)/DEBIAN/prerm
 	chmod -R u=rwX,go=rX $(root)
 	dpkg-deb --root-owner-group -Zxz --build $(root) $(deb)
 	rm -rf $(root)
