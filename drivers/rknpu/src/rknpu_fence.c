@@ -24,6 +24,19 @@ static const struct dma_fence_ops rknpu_fence_ops = {
 	.get_timeline_name = rknpu_fence_get_name,
 };
 
+/*
+ * opi5: a fence outlives the module when a process keeps its fd after closing the device and
+ * the module reloads. 6.18 still takes its lock and reads its ops then, so both go in the
+ * fence, which dma_fence_free() frees whole, and the lock's lockdep class is the kernel's, not
+ * the module's. The names are only read before it signals.
+ */
+struct rknpu_fence {
+	struct dma_fence base;
+	struct dma_fence_ops ops;
+	spinlock_t lock;
+};
+static_assert(offsetof(struct rknpu_fence, base) == 0);
+
 int rknpu_fence_context_alloc(struct rknpu_device *rknpu_dev)
 {
 	struct rknpu_fence_context *fence_ctx = NULL;
@@ -35,7 +48,6 @@ int rknpu_fence_context_alloc(struct rknpu_device *rknpu_dev)
 
 	fence_ctx->context = dma_fence_context_alloc(1);
 	atomic_set(&fence_ctx->seqno, 0);
-	spin_lock_init(&fence_ctx->spinlock);
 
 	rknpu_dev->fence_ctx = fence_ctx;
 
@@ -45,17 +57,20 @@ int rknpu_fence_context_alloc(struct rknpu_device *rknpu_dev)
 int rknpu_fence_alloc(struct rknpu_job *job)
 {
 	struct rknpu_fence_context *fence_ctx = job->rknpu_dev->fence_ctx;
-	struct dma_fence *fence = NULL;
+	struct rknpu_fence *fence;
 
 	fence = kzalloc(sizeof(*fence), GFP_KERNEL);
 	if (!fence)
 		return -ENOMEM;
 
-	dma_fence_init(fence, &rknpu_fence_ops, &fence_ctx->spinlock,
+	fence->ops = rknpu_fence_ops;
+	spin_lock_init(&fence->lock);
+	lockdep_set_novalidate_class(&fence->lock);
+	dma_fence_init(&fence->base, &fence->ops, &fence->lock,
 		       fence_ctx->context,
 		       (u64)(u32)atomic_inc_return(&fence_ctx->seqno));
 
-	job->fence = fence;
+	job->fence = &fence->base;
 
 	return 0;
 }

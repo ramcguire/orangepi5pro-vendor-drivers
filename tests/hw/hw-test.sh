@@ -45,6 +45,7 @@ for t in rga mpp rknpu; do
 	"${cross}gcc" -O2 -Wall -Wextra -Werror -static -o "$root/t/$t-abuse" "$here/tests/abuse/$t-abuse.c"
 done
 "${cross}gcc" -O2 -Wall -Wextra -Werror -static -pthread -o "$root/t/rga2-planes" "$here/tests/board/rga2-planes.c"
+"${cross}gcc" -O2 -Wall -Wextra -Werror -static -o "$root/t/rga-unload" "$here/tests/hw/rga-unload.c"
 "${cross}gcc" -O2 -Wall -Wextra -Werror -static -o "$root/init" "$here/tests/hw/hw-init.c"
 (cd "$root" && find . | cpio -o -H newc --quiet --owner 0:0) | gzip -1 > "$dir/hw-initramfs.gz"
 
@@ -99,7 +100,7 @@ done
 grep -q "^hw-test: node /dev/dma_heap/system present" "$results/console.log" || fail "no system dma-heap"
 grep -q "fdc70000.video-codec: probing finish" "$results/console.log" || fail "mpp_av1dec didn't probe"
 
-for t in rga2-planes rga-abuse mpp-abuse rknpu-abuse; do
+for t in rga2-planes rga-abuse mpp-abuse rknpu-abuse rga-unload; do
 	line=$(grep "^hw-test: run /t/$t " "$results/console.log" || true)
 	echo "${line:-hw-test: run /t/$t (no result)}"
 	[[ $line == *"exit 0 signal 0"* ]] || fail "$t: ${line:-did not run}"

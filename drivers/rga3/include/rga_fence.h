@@ -11,7 +11,6 @@
 struct rga_fence_context {
 	unsigned int context;
 	unsigned int seqno;
-	spinlock_t spinlock;
 };
 
 struct rga_fence_waiter {

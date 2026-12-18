@@ -14,7 +14,6 @@
 struct rknpu_fence_context {
 	unsigned int context;
 	atomic_t seqno;
-	spinlock_t spinlock;
 };
 
 int rknpu_fence_context_alloc(struct rknpu_device *rknpu_dev);

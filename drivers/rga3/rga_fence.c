@@ -23,6 +23,19 @@ static const struct dma_fence_ops rga_fence_ops = {
 	.get_timeline_name = rga_fence_get_name,
 };
 
+/*
+ * opi5: a fence outlives the module when a process keeps its fd after closing the device and
+ * the module reloads. 6.18 still takes its lock and reads its ops then, so both go in the
+ * fence, which dma_fence_free() frees whole, and the lock's lockdep class is the kernel's, not
+ * the module's. The names are only read before it signals.
+ */
+struct rga_fence {
+	struct dma_fence base;
+	struct dma_fence_ops ops;
+	spinlock_t lock;
+};
+static_assert(offsetof(struct rga_fence, base) == 0);
+
 int rga_fence_context_init(struct rga_fence_context **ctx)
 {
 	struct rga_fence_context *fence_ctx = NULL;
@@ -34,7 +47,6 @@ int rga_fence_context_init(struct rga_fence_context **ctx)
 	}
 
 	fence_ctx->context = dma_fence_context_alloc(1);
-	spin_lock_init(&fence_ctx->spinlock);
 
 	*ctx = fence_ctx;
 
@@ -53,7 +65,7 @@ void rga_fence_context_remove(struct rga_fence_context **ctx)
 struct dma_fence *rga_dma_fence_alloc(void)
 {
 	struct rga_fence_context *fence_ctx = rga_drvdata->fence_ctx;
-	struct dma_fence *fence = NULL;
+	struct rga_fence *fence;
 
 	if (fence_ctx == NULL) {
 		rga_err("fence_context is NULL!\n");
@@ -64,10 +76,13 @@ struct dma_fence *rga_dma_fence_alloc(void)
 	if (!fence)
 		return ERR_PTR(-ENOMEM);
 
-	dma_fence_init(fence, &rga_fence_ops, &fence_ctx->spinlock,
+	fence->ops = rga_fence_ops;
+	spin_lock_init(&fence->lock);
+	lockdep_set_novalidate_class(&fence->lock);
+	dma_fence_init(&fence->base, &fence->ops, &fence->lock,
 		       fence_ctx->context, ++fence_ctx->seqno);
 
-	return fence;
+	return &fence->base;
 }
 
 int rga_dma_fence_get_fd(struct dma_fence *fence)

@@ -107,6 +107,8 @@ int main(void)
 	bad += run("/t/rga-abuse", 0);
 	bad += run("/t/mpp-abuse", 0);
 	bad += run("/t/rknpu-abuse", 0);
+	/* Last: it unloads rga3. */
+	bad += run("/t/rga-unload", 0);
 
 	printf("hw-test: done %d\n", bad);
 	sync();
