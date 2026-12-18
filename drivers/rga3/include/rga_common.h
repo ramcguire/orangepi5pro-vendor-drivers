@@ -20,25 +20,26 @@
 
 #define rga_log(fmt, args...) \
 	pr_info("%-6d %-6d: " fmt, get_current()->tgid, get_current()->pid, ##args)
+/* Errors are rate limited: a process can make jobs fail in a loop. */
 #define rga_err(fmt, args...) \
-	pr_err("%-6d %-6d: " fmt, get_current()->tgid, get_current()->pid, ##args)
+	pr_err_ratelimited("%-6d %-6d: " fmt, get_current()->tgid, get_current()->pid, ##args)
 
 #define rga_job_log(job, fmt, args...) \
 	pr_info("%-6d %-6d: ID[%d]: " fmt, job->session->tgid, job->pid, job->request_id, ##args)
 #define rga_job_err(job, fmt, args...) \
-	pr_err("%-6d %-6d: ID[%d]: " fmt, job->session->tgid, job->pid, job->request_id, ##args)
+	pr_err_ratelimited("%-6d %-6d: ID[%d]: " fmt, job->session->tgid, job->pid, job->request_id, ##args)
 
 #define rga_req_log(request, fmt, args...) \
 	pr_info("%-6d %-6d: ID[%d]: " fmt, \
 	request->session->tgid, request->pid, request->id, ##args)
 #define rga_req_err(request, fmt, args...) \
-	pr_err("%-6d %-6d: ID[%d]: " fmt, request->session->tgid, request->pid, request->id, ##args)
+	pr_err_ratelimited("%-6d %-6d: ID[%d]: " fmt, request->session->tgid, request->pid, request->id, ##args)
 
 #define rga_buf_log(buf, fmt, args...) \
 	pr_info("%-6d %-6d: handle[%d]: " fmt, \
 	buf->session->tgid, current->pid, buf->handle, ##args)
 #define rga_buf_err(buf, fmt, args...) \
-	pr_err("%-6d %-6d: handle[%d]: " fmt, buf->session->tgid, current->pid, buf->handle, ##args)
+	pr_err_ratelimited("%-6d %-6d: handle[%d]: " fmt, buf->session->tgid, current->pid, buf->handle, ##args)
 
 #define RGA_GET_PAGE_COUNT(size) (((size) >> PAGE_SHIFT) + (((size) & (~PAGE_MASK)) ? 1 : 0))
 
