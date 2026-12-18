@@ -9,6 +9,7 @@
 #include <linux/interrupt.h>
 #include <linux/sync_file.h>
 #include <linux/io.h>
+#include <kunit/visibility.h>
 
 #include "rknpu_ioctl.h"
 #include "rknpu_drv.h"
@@ -860,14 +861,15 @@ static void rknpu_job_timeout_clean(struct rknpu_device *rknpu_dev,
  * subcore_task[core + 2] for three.  An auto mask picks one core later,
  * so check every core it could pick.
  */
-static bool rknpu_task_range_ok(__u32 start, __u32 number, size_t count)
+VISIBLE_IF_KUNIT bool rknpu_task_range_ok(__u32 start, __u32 number, size_t count)
 {
 	return number && start < count && number <= count - start &&
-	       start + number <= INT_MAX;
+	       (u64)start + number <= INT_MAX;
 }
+EXPORT_SYMBOL_IF_KUNIT(rknpu_task_range_ok);
 
-static int rknpu_check_tasks(struct rknpu_device *rknpu_dev,
-			     struct rknpu_submit *args, size_t size)
+VISIBLE_IF_KUNIT int rknpu_check_tasks(struct rknpu_device *rknpu_dev,
+				       struct rknpu_submit *args, size_t size)
 {
 	size_t count = size / sizeof(struct rknpu_task);
 	unsigned int mask = args->core_mask, cores, i;
@@ -895,11 +897,12 @@ static int rknpu_check_tasks(struct rknpu_device *rknpu_dev,
 	}
 	return 0;
 }
+EXPORT_SYMBOL_IF_KUNIT(rknpu_check_tasks);
 
 /* Consumes the reference on task_obj (DMA_HEAP), whatever it returns. */
-static int rknpu_submit(struct rknpu_device *rknpu_dev,
-			struct rknpu_submit *args,
-			struct rknpu_mem_object *task_obj)
+VISIBLE_IF_KUNIT int rknpu_submit(struct rknpu_device *rknpu_dev,
+				  struct rknpu_submit *args,
+				  struct rknpu_mem_object *task_obj)
 {
 	struct rknpu_job *job = NULL;
 	int ret = -EINVAL;
@@ -1040,6 +1043,7 @@ err_put:
 		rknpu_mem_put(task_obj);
 	return ret;
 }
+EXPORT_SYMBOL_IF_KUNIT(rknpu_submit);
 
 
 int rknpu_submit_ioctl(struct rknpu_device *rknpu_dev,

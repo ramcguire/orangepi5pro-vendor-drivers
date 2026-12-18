@@ -79,4 +79,12 @@ int rknpu_get_rw_amount(struct rknpu_device *rknpu_dev, uint32_t *dt_wr,
 
 int rknpu_get_total_rw_amount(struct rknpu_device *rknpu_dev, uint32_t *amount);
 
+#if IS_ENABLED(CONFIG_KUNIT)
+/* Static without KUnit. */
+bool rknpu_task_range_ok(__u32 start, __u32 number, size_t count);
+int rknpu_check_tasks(struct rknpu_device *rknpu_dev, struct rknpu_submit *args, size_t size);
+int rknpu_submit(struct rknpu_device *rknpu_dev, struct rknpu_submit *args,
+		 struct rknpu_mem_object *task_obj);
+#endif
+
 #endif /* __LINUX_RKNPU_JOB_H_ */

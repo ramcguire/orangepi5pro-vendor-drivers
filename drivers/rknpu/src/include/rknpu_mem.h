@@ -7,6 +7,8 @@
 #ifndef __LINUX_RKNPU_MEM_H
 #define __LINUX_RKNPU_MEM_H
 
+#include <linux/iosys-map.h>
+#include <linux/kref.h>
 #include <linux/mm_types.h>
 #include <linux/version.h>
 
@@ -38,6 +40,21 @@ struct rknpu_mem_object {
 	unsigned int owner;
 	/* opi5: the obj_addr userspace sees, a number within its session. */
 	__u64 handle;
+};
+
+/*
+ * opi5: userspace names a buffer by mem.handle, which rknpu_mem_get() looks up
+ * among the session's.
+ */
+struct rknpu_mem_buf {
+	struct rknpu_mem_object	 mem;
+	struct iosys_map	 vmap_map;
+	/*
+	 * opi5: one reference for the session list, one per lookup in
+	 * flight (MEM_SYNC) and one per job using it as its task buffer, so
+	 * MEM_DESTROY or close never frees a buffer still in use.
+	 */
+	struct kref		 ref;
 };
 
 struct rknpu_device;

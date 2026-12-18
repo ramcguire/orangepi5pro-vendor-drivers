@@ -7,3 +7,6 @@ obj-m := rknpu.o
 rknpu-y := src/rknpu_drv.o src/rknpu_fence.o src/rknpu_job.o \
 	src/rknpu_reset.o src/rknpu_iommu.o src/rknpu_mem.o src/rknpu_dmabuf.o \
 	src/rknpu_debugger.o src/rknpu_devfreq.o opi5_version.o
+
+# Only tests/kunit/kunit.sh builds the tests; the package leaves them out.
+obj-$(if $(OPI5_KUNIT),m) += rknpu_kunit.o

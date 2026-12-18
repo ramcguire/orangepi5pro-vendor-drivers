@@ -19,24 +19,10 @@
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <kunit/visibility.h>
 
 #include "include/rknpu_drv.h"
 #include "include/rknpu_mem.h"
-
-/*
- * opi5: userspace names a buffer by mem.handle, which rknpu_mem_get() looks up
- * among the session's.
- */
-struct rknpu_mem_buf {
-	struct rknpu_mem_object	 mem;
-	struct iosys_map	 vmap_map;
-	/*
-	 * opi5: one reference for the session list, one per lookup in
-	 * flight (MEM_SYNC) and one per job using it as its task buffer, so
-	 * MEM_DESTROY or close never frees a buffer still in use.
-	 */
-	struct kref		 ref;
-};
 
 /* Takes the caller's reference to dmabuf, kept or put. */
 static int rknpu_mem_import(struct rknpu_device *rknpu_dev,
@@ -172,6 +158,7 @@ void rknpu_mem_put(struct rknpu_mem_object *obj)
 	kref_put(&container_of(obj, struct rknpu_mem_buf, mem)->ref,
 		 rknpu_mem_buf_release);
 }
+EXPORT_SYMBOL_IF_KUNIT(rknpu_mem_put);
 
 struct rknpu_mem_object *rknpu_mem_get(struct rknpu_device *rknpu_dev,
 				       struct rknpu_session *session,
@@ -194,6 +181,7 @@ struct rknpu_mem_object *rknpu_mem_get(struct rknpu_device *rknpu_dev,
 
 	return found;
 }
+EXPORT_SYMBOL_IF_KUNIT(rknpu_mem_get);
 
 int rknpu_mem_create_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 			   unsigned int cmd, unsigned long data)
