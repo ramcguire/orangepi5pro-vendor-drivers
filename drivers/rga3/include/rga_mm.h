@@ -61,6 +61,34 @@ int rga_mm_import_buffer(struct rga_external_buffer *external_buffer,
 int rga_mm_release_buffer(uint32_t handle, struct rga_session *session);
 int rga_mm_session_release_buffer(struct rga_session *session);
 
+/*
+ * opi5: a session keeps the dma-bufs its jobs name by fd mapped, as it does
+ * imports. FFmpeg's scale_rkrga cycles about 22, and mapping each for every
+ * job cost a CPU core per 4K stream, mostly in the IOMMU under the global
+ * clock lock. A CPU user syncs with DMA_BUF_IOCTL_SYNC, as for imports:
+ * per-job mapping synced system-heap buffers, so one that didn't could
+ * regress (see keep_mappings).
+ */
+#define RGA_MM_KEPT_MAX 64
+/* And a byte budget, as both RGA3 cores share one IOVA space: FFmpeg keeps about 250 MB. */
+#define RGA_MM_KEPT_BYTES (512UL << 20)
+
+/*
+ * Whether a kept mapping goes: no job uses it (refs is the session's one),
+ * and nothing but the mapping holds its dma-buf, or it's past the cap, or
+ * bytes (its size and that of the newer ones kept) is past the budget.
+ * Inline, so rga_kunit tests it.
+ */
+static inline bool rga_mm_kept_drop(unsigned int refs, long file_refs, int position,
+				    unsigned long bytes)
+{
+	return refs == 1 && (file_refs <= 1 || position >= RGA_MM_KEPT_MAX ||
+			     bytes > RGA_MM_KEPT_BYTES);
+}
+
+/* Unmaps what the session keeps. Sleeps. */
+void rga_mm_session_drop_kept(struct rga_session *session);
+
 int rga_mm_init(struct rga_mm **session);
 int rga_mm_remove(struct rga_mm **session);
 

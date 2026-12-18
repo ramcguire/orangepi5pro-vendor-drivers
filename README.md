@@ -58,6 +58,7 @@ The driver is [our fork](https://github.com/ramcguire/mali-dkms) of [ginkage/mal
 
 - Programs with access to these devices are trusted: the hardware can be made to read and write other clients' buffers.
 - Prefer librknnrt 2.3.2. Version 2.3.0, which Immich's `rknn` machine learning image has, froze the board with earlier builds of the driver. It works now, but has only passed a 41-minute soak.
+- The RGA keeps buffers that a program names by fd mapped between jobs, which makes 4K scaling about twice as fast. A program that writes or reads those buffers with the CPU must sync them with `DMA_BUF_IOCTL_SYNC`, as FFmpeg does, or it may see stale pixels. If one doesn't, `echo 0 | sudo tee /sys/module/rga3/parameters/keep_mappings` turns keeping off (`options rga3 keep_mappings=0` in `/etc/modprobe.d/` to keep it off). This option is temporary.
 - Don't suspend: Armbian 6.18 hangs on resume on this board, with or without these drivers.
 
 ## U-Boot

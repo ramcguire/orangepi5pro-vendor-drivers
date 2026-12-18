@@ -45,7 +45,7 @@ fi
 
 install -m 755 "$here/tests/board/board-test.sh" "$tmp/"
 install -m 644 "$out/orangepi5pro-vendor-drivers_$("$here/tools/version.sh")_all.deb" "$tmp/"
-install -D -m 755 -t "$tmp/tests" "$out"/tests/*-abuse "$out"/tests/rga-kill "$out/tests/rga2-planes"
+install -D -m 755 -t "$tmp/tests" "$out"/tests/*-abuse "$out"/tests/rga-kill "$out"/tests/rga-cache "$out/tests/rga2-planes"
 install -D -m 644 -t "$tmp/media" "$dir"/media/*
 install -D -m 644 "$dir/build/mpp/librockchip_mpp.so.0" "$tmp/mpp/librockchip_mpp.so.1"
 tar -C "$tmp" -cf "$out/board-test.tar" .

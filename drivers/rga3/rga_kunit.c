@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * KUnit tests for the multi-RGA driver (rga3): the request filter, who may use physical
- * addresses, which handles are valid, when an image needs RGA2's MMU, and the rule that an
- * IOMMU-type core gets one base address per buffer.
+ * addresses, which handles are valid, when an image needs RGA2's MMU, the rule that an
+ * IOMMU-type core gets one base address per buffer, and which kept mappings go.
  *
  * Expected values are literals, not the driver's macros, so a changed macro fails here.
  */
@@ -76,8 +76,27 @@ static void rga_mm_sgt_segments(struct kunit *test)
 	sg_free_table(&sgt);
 }
 
+/* refs counts the session's reference; file_refs counts the mapping's hold on the dma-buf. */
+static void rga_mm_kept_mappings(struct kunit *test)
+{
+	const unsigned long mb = 1UL << 20;
+
+	/* The process still has it: kept, up to 64 and 512 MB. */
+	KUNIT_EXPECT_FALSE(test, rga_mm_kept_drop(1, 2, 1, mb));
+	KUNIT_EXPECT_FALSE(test, rga_mm_kept_drop(1, 2, 63, mb));
+	KUNIT_EXPECT_TRUE(test, rga_mm_kept_drop(1, 2, 64, mb));
+	KUNIT_EXPECT_FALSE(test, rga_mm_kept_drop(1, 2, 1, 512 * mb));
+	KUNIT_EXPECT_TRUE(test, rga_mm_kept_drop(1, 2, 1, 512 * mb + 1));
+	/* The process freed it: dropped at once, not pinned. */
+	KUNIT_EXPECT_TRUE(test, rga_mm_kept_drop(1, 1, 1, mb));
+	/* A job uses it: never dropped, freed or not, past the cap or budget or not. */
+	KUNIT_EXPECT_FALSE(test, rga_mm_kept_drop(2, 1, 1, mb));
+	KUNIT_EXPECT_FALSE(test, rga_mm_kept_drop(3, 2, 100, 4096 * mb));
+}
+
 static struct kunit_case rga_mm_sgt_cases[] = {
 	KUNIT_CASE(rga_mm_sgt_segments),
+	KUNIT_CASE(rga_mm_kept_mappings),
 	{}
 };
 

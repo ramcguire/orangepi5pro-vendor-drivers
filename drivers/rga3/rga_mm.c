@@ -5,6 +5,8 @@
  * Author: Cerf Yu <cerf.yu@rock-chips.com>
  */
 
+#include <linux/fs.h>
+
 #include "rga.h"
 #include "rga_job.h"
 #include "rga_mm.h"
@@ -13,6 +15,15 @@
 #include "rga_iommu.h"
 #include "rga_hw_config.h"
 #include "rga_debugger.h"
+
+/*
+ * opi5: a temporary escape hatch for the kept mappings (rga_mm.h), for a program that
+ * reads or writes buffers from the CPU without DMA_BUF_IOCTL_SYNC. Off, sessions
+ * keep what they have until they close.
+ */
+static bool keep_mappings = true;
+module_param(keep_mappings, bool, 0644);
+MODULE_PARM_DESC(keep_mappings, "keep dma-bufs named by fd mapped between jobs (default on)");
 
 struct rga_shadow_node {
 	int page_idx;
@@ -446,6 +457,26 @@ static void rga_mm_unmap_dma_buffer(struct rga_internal_buffer *internal_buffer)
 	internal_buffer->dma_buffer = NULL;
 }
 
+/*
+ * dma-buf api needs to use default_domain of main dev,
+ * and not IOMMU for devices without iommu_info ptr.
+ */
+static struct device *rga_mm_map_dev(struct rga_scheduler_t *scheduler)
+{
+	return scheduler->iommu_info ? scheduler->iommu_info->default_dev : scheduler->dev;
+}
+
+static int rga_mm_external_size(struct rga_external_buffer *external_buffer)
+{
+	if (external_buffer->memory_parm.size)
+		return external_buffer->memory_parm.size;
+
+	return rga_image_size_cal(external_buffer->memory_parm.width,
+				  external_buffer->memory_parm.height,
+				  external_buffer->memory_parm.format,
+				  NULL, NULL, NULL);
+}
+
 static int rga_mm_map_dma_buffer(struct rga_external_buffer *external_buffer,
 				 struct rga_internal_buffer *internal_buffer,
 				 struct rga_job *job)
@@ -465,13 +496,7 @@ static int rga_mm_map_dma_buffer(struct rga_external_buffer *external_buffer,
 		return -EINVAL;
 	}
 
-	if (external_buffer->memory_parm.size)
-		ex_buffer_size = external_buffer->memory_parm.size;
-	else
-		ex_buffer_size = rga_image_size_cal(external_buffer->memory_parm.width,
-						    external_buffer->memory_parm.height,
-						    external_buffer->memory_parm.format,
-						    NULL, NULL, NULL);
+	ex_buffer_size = rga_mm_external_size(external_buffer);
 	if (ex_buffer_size <= 0) {
 		rga_err("failed to calculating buffer size!\n");
 		rga_dump_memory_parm(&external_buffer->memory_parm);
@@ -484,11 +509,7 @@ static int rga_mm_map_dma_buffer(struct rga_external_buffer *external_buffer,
 		return  -ENOMEM;
 	}
 
-	/*
-	 * dma-buf api needs to use default_domain of main dev,
-	 * and not IOMMU for devices without iommu_info ptr.
-	 */
-	map_dev = scheduler->iommu_info ? scheduler->iommu_info->default_dev : scheduler->dev;
+	map_dev = rga_mm_map_dev(scheduler);
 	switch (external_buffer->type) {
 	case RGA_DMA_BUFFER:
 		ret = rga_dma_map_fd((int)external_buffer->memory,
@@ -2066,6 +2087,97 @@ error_put_buffer:
 	return ret;
 }
 
+static void rga_mm_kept_release(struct kref *ref)
+{
+	struct rga_internal_buffer *buffer = container_of(ref, struct rga_internal_buffer, refcount);
+
+	rga_mm_unmap_buffer(buffer);
+	kfree(buffer);
+}
+
+static void rga_mm_kept_put_list(struct list_head *list)
+{
+	struct rga_internal_buffer *buffer, *next;
+
+	list_for_each_entry_safe(buffer, next, list, kept_link) {
+		list_del(&buffer->kept_link);
+		kref_put(&buffer->refcount, rga_mm_kept_release);
+	}
+}
+
+/*
+ * The session's kept mapping of this dma-buf for the job's core, with a
+ * reference for the job, or NULL. Drops kept mappings nothing needs.
+ */
+static struct rga_internal_buffer *rga_mm_kept_get(struct rga_job *job, struct dma_buf *dma_buf,
+						   unsigned long size)
+{
+	struct rga_session *session = job->session;
+	struct device *map_dev = rga_mm_map_dev(job->scheduler);
+	struct rga_internal_buffer *buffer, *next, *found = NULL;
+	int position = 1;		/* 0 is for the one this job uses, */
+	unsigned long bytes = size;	/* whose size counts first */
+	LIST_HEAD(drop);
+
+	mutex_lock(&session->kept_lock);
+	list_for_each_entry_safe(buffer, next, &session->kept, kept_link) {
+		struct rga_dma_buffer *dma = buffer->dma_buffer;
+
+		if (!found && dma->dma_buf == dma_buf && dma->map_dev == map_dev) {
+			kref_get(&buffer->refcount);
+			list_move(&buffer->kept_link, &session->kept);
+			found = buffer;
+		} else if (rga_mm_kept_drop(kref_read(&buffer->refcount),
+					    file_count(dma->dma_buf->file), position,
+					    bytes + buffer->size)) {
+			list_move(&buffer->kept_link, &drop);
+		} else {
+			position++;
+			bytes += buffer->size;
+		}
+	}
+	mutex_unlock(&session->kept_lock);
+
+	rga_mm_kept_put_list(&drop);
+	return found;
+}
+
+static void rga_mm_kept_add(struct rga_job *job, struct rga_internal_buffer *buffer)
+{
+	struct rga_session *session = job->session;
+
+	kref_init(&buffer->refcount);	/* the session's */
+	kref_get(&buffer->refcount);	/* the job's */
+	buffer->kept = true;
+
+	mutex_lock(&session->kept_lock);
+	list_add(&buffer->kept_link, &session->kept);
+	mutex_unlock(&session->kept_lock);
+}
+
+/* A running job keeps its own reference until it's done. */
+void rga_mm_session_drop_kept(struct rga_session *session)
+{
+	LIST_HEAD(drop);
+
+	mutex_lock(&session->kept_lock);
+	list_splice_init(&session->kept, &drop);
+	mutex_unlock(&session->kept_lock);
+
+	rga_mm_kept_put_list(&drop);
+}
+
+static void rga_mm_job_buffer_free(struct rga_internal_buffer *buffer)
+{
+	if (buffer->kept) {
+		kref_put(&buffer->refcount, rga_mm_kept_release);
+		return;
+	}
+
+	rga_mm_unmap_buffer(buffer);
+	kfree(buffer);
+}
+
 static void rga_mm_unmap_channel_job_buffer(struct rga_job *job,
 					    struct rga_job_buffer *job_buffer,
 					    enum dma_data_direction dir)
@@ -2079,8 +2191,8 @@ static void rga_mm_unmap_channel_job_buffer(struct rga_job *job,
 		rga_mm_dump_buffer(job_buffer->addr);
 	}
 
-	rga_mm_unmap_buffer(job_buffer->addr);
-	kfree(job_buffer->addr);
+	rga_mm_job_buffer_free(job_buffer->addr);
+	job_buffer->addr = NULL;
 
 	job_buffer->page_table = NULL;
 }
@@ -2093,10 +2205,29 @@ static int rga_mm_map_channel_job_buffer(struct rga_job *job,
 {
 	int ret;
 	struct rga_internal_buffer *buffer = NULL;
+	struct rga_external_buffer *ex_addr = job_buffer->ex_addr;
+	/* Not RGA2's: without an IOMMU, a kept mapping would hold swiotlb bounce buffers. */
+	bool keep = READ_ONCE(keep_mappings) && job->session && ex_addr->type == RGA_DMA_BUFFER_PTR &&
+		    job->scheduler->data->mmu == RGA_IOMMU;
 
-	ret = rga_mm_check_phys(job_buffer->ex_addr, job->session);
+	ret = rga_mm_check_phys(ex_addr, job->session);
 	if (ret < 0)
 		return ret;
+
+	if (keep) {
+		int size = rga_mm_external_size(ex_addr);
+
+		buffer = rga_mm_kept_get(job, (struct dma_buf *)(unsigned long)ex_addr->memory,
+					 size > 0 ? size : 0);
+		/* Too small for this image: map it afresh, which says so. */
+		if (buffer && (size <= 0 || buffer->size < size)) {
+			rga_mm_job_buffer_free(buffer);
+			buffer = NULL;
+			keep = false;
+		}
+		if (buffer)
+			goto mapped;
+	}
 
 	buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
 	if (buffer == NULL) {
@@ -2104,14 +2235,18 @@ static int rga_mm_map_channel_job_buffer(struct rga_job *job,
 		return -ENOMEM;
 	}
 
-	ret = rga_mm_map_buffer(job_buffer->ex_addr, buffer, job, write_flag);
+	ret = rga_mm_map_buffer(ex_addr, buffer, job, write_flag);
 	if (ret < 0) {
 		rga_job_err(job, "job buffer map failed!\n");
-		goto error_free_buffer;
+		kfree(buffer);
+		return ret;
 	}
 
 	buffer->session = job->session;
+	if (keep)
+		rga_mm_kept_add(job, buffer);
 
+mapped:
 	if (DEBUGGER_EN(MM)) {
 		rga_job_log(job, "map buffer:\n");
 		rga_mm_dump_buffer(buffer);
@@ -2148,9 +2283,7 @@ static int rga_mm_map_channel_job_buffer(struct rga_job *job,
 	return 0;
 
 error_unmap_buffer:
-	rga_mm_unmap_buffer(buffer);
-error_free_buffer:
-	kfree(buffer);
+	rga_mm_job_buffer_free(buffer);
 
 	return ret;
 }
@@ -2673,6 +2806,8 @@ int rga_mm_session_release_buffer(struct rga_session *session)
 	}
 
 	mutex_unlock(&mm->lock);
+
+	rga_mm_session_drop_kept(session);
 	return 0;
 }
 

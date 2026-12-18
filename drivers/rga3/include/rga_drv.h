@@ -226,6 +226,10 @@ struct rga_internal_buffer {
 
 	/* The scheduler of the mapping */
 	struct rga_scheduler_t *scheduler;
+
+	/* opi5: in its session's kept list, which holds a reference */
+	bool kept;
+	struct list_head kept_link;
 };
 
 struct rga_scheduler_t;
@@ -248,6 +252,9 @@ struct rga_session {
 	 * otherwise any client could make the RGA read or write any memory.
 	 */
 	bool allow_phys;
+	/* opi5: dma-bufs its jobs named by fd, still mapped; newest first */
+	struct mutex kept_lock;
+	struct list_head kept;
 };
 
 struct rga_job_buffer {

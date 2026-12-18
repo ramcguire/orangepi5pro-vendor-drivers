@@ -1,5 +1,7 @@
 /* Processes killed with RGA jobs queued and running, as Immich's realtime HLS kills FFmpeg at a
- * seek. The board must survive, and a process that isn't killed must get every job done.
+ * seek, half naming their buffers by fd, which the driver keeps mapped, and a third chaining
+ * jobs by fences. The board must survive, and a process that isn't killed must get every job
+ * done.
  * Build with tests/abuse/Makefile, then run on the board: ./rga-kill [seconds, default 60]
  * With an unfixed driver, the board can hang: sync first. */
 #include <errno.h>
@@ -43,6 +45,7 @@ struct img {
 #define SRC 8 /* fields of struct rga_req */
 #define DST 64
 #define HANDLE_FLAG 360
+#define FEATURE 444 /* bit 2: the process closes its acquire fences, as chained jobs need */
 
 #define W 1920
 #define H 1088
@@ -50,7 +53,7 @@ struct img {
 #define THREADS 3
 #define QUEUED 4 /* async jobs per thread */
 
-static int rga, async_jobs;
+static int rga, async_jobs; /* 0 sync, 1 async, 2 async and chained by fences */
 static uint8_t task[4096];
 static struct shared { volatile int stop; volatile long jobs, failed, slowest_ms; } *shared;
 
@@ -62,20 +65,27 @@ static long now_ms(void)
 	return t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+/* A buffer's fd, or 0. */
+static uint32_t alloc(int heap)
+{
+	struct dma_heap_allocation_data data = { .len = W * H * 4, .fd_flags = O_RDWR | O_CLOEXEC };
+
+	return ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &data) < 0 ? 0 : data.fd;
+}
+
 static uint32_t import(int heap)
 {
-	struct dma_heap_allocation_data alloc = { .len = W * H * 4, .fd_flags = O_RDWR | O_CLOEXEC };
-	struct external_buffer buffer = { .size = W * H * 4 };
+	struct external_buffer buffer = { .memory = alloc(heap), .size = W * H * 4 };
 	struct buffer_pool pool = { .buffers_ptr = (uintptr_t)&buffer, .size = 1 };
 
-	if (ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &alloc) < 0)
+	if (!buffer.memory)
 		return 0;
-	buffer.memory = alloc.fd;
 	return ioctl(rga, IMPORT_BUFFER, &pool) < 0 ? 0 : buffer.handle;
 }
 
-/* An RGBA copy, ready to submit. */
-static int setup(void)
+/* An RGBA copy, ready to submit: its buffers imported, or named by fd, which the driver keeps
+ * mapped for the process. */
+static int setup(int by_fd)
 {
 	struct img img = { .act_w = W, .act_h = H, .vir_w = W, .vir_h = H, .rd_mode = 1 };
 	int heap = open("/dev/dma_heap/system", O_RDWR | O_CLOEXEC);
@@ -83,21 +93,23 @@ static int setup(void)
 	rga = open("/dev/rga", O_RDWR | O_CLOEXEC);
 	if (rga < 0 || heap < 0)
 		return -1;
-	img.addr[0] = import(heap);
+	img.addr[0] = by_fd ? alloc(heap) : import(heap);
 	memcpy(task + SRC, &img, sizeof(img));
 	if (!img.addr[0])
 		return -1;
-	img.addr[0] = import(heap);
+	img.addr[0] = by_fd ? alloc(heap) : import(heap);
 	memcpy(task + DST, &img, sizeof(img));
-	task[HANDLE_FLAG] = 1;
+	task[HANDLE_FLAG] = !by_fd;
+	task[FEATURE] = 1 << 2;
 	return img.addr[0] ? 0 : -1;
 }
 
-/* Returns the async job's fence, 0 for a sync one, or -1. */
-static int submit(int async)
+/* Returns the async job's fence, 0 for a sync one, or -1. Waits for the fence after, if any. */
+static int submit(int async, int after)
 {
 	struct user_request request = { .task_ptr = (uintptr_t)task, .task_num = 1,
-					.sync_mode = async ? BLIT_ASYNC : BLIT_SYNC };
+					.sync_mode = async ? BLIT_ASYNC : BLIT_SYNC,
+					.acquire_fence_fd = after > 0 ? after : 0 };
 
 	if (ioctl(rga, REQUEST_CREATE, &request.id) < 0 || ioctl(rga, REQUEST_SUBMIT, &request) < 0)
 		return -1;
@@ -116,14 +128,16 @@ static void *flood(void *arg)
 			poll(&fence, 1, 2000);
 			close(fences[i]);
 		}
-		fences[i] = submit(async_jobs);
+		/* Chained, a job waits for this thread's last: killed, the driver runs it after close
+		 * (by handle; by fd it fails, as the driver can't yet resolve fds there). */
+		fences[i] = submit(async_jobs, async_jobs == 2 ? fences[(i + QUEUED - 1) % QUEUED] : 0);
 		if (!async_jobs)
 			fences[i] = -1;
 	}
 	return arg;
 }
 
-static pid_t victim(int async)
+static pid_t victim(int async, int by_fd)
 {
 	pid_t pid = fork();
 
@@ -131,7 +145,7 @@ static pid_t victim(int async)
 		return pid;
 	prctl(PR_SET_PDEATHSIG, SIGKILL);
 	async_jobs = async;
-	if (setup() < 0)
+	if (setup(by_fd) < 0)
 		_exit(1);
 	for (int i = 1; i < THREADS; i++) {
 		pthread_t thread;
@@ -149,12 +163,12 @@ static pid_t survivor(void)
 	if (pid)
 		return pid;
 	prctl(PR_SET_PDEATHSIG, SIGKILL);
-	if (setup() < 0)
+	if (setup(0) < 0)
 		_exit(1);
 	while (!shared->stop) {
 		long start = now_ms(), took;
 
-		if (submit(0) < 0)
+		if (submit(0, 0) < 0)
 			shared->failed++;
 		shared->jobs++;
 		took = now_ms() - start;
@@ -188,7 +202,7 @@ int main(int argc, char **argv)
 				kills++;
 				exited += WIFEXITED(status);
 			}
-			victims[i].pid = victim(random() % 2);
+			victims[i].pid = victim(random() % 3, random() % 2);
 			victims[i].at = now_ms() + 20 + random() % 60;
 		}
 		usleep(random() % 1000);

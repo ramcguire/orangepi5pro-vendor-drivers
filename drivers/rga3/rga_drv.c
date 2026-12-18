@@ -258,6 +258,8 @@ static struct rga_session *rga_session_init(void)
 	session->release = false;
 	init_rwsem(&session->release_rwsem);
 	kref_init(&session->refcount);
+	mutex_init(&session->kept_lock);
+	INIT_LIST_HEAD(&session->kept);
 
 	return session;
 }
@@ -270,6 +272,14 @@ static void rga_session_kref_release(struct kref *ref)
 
 	rga_session_free_remove_idr(session);
 
+	/*
+	 * Closing dropped them, but a fenced request committed after that could
+	 * map more once fds resolve at submit. Every job is done (each holds the
+	 * session), and the last put is from a work item, the IRQ thread or a
+	 * syscall, so this may sleep.
+	 */
+	rga_mm_session_drop_kept(session);
+	mutex_destroy(&session->kept_lock);
 	kfree(session->pname);
 	kfree(session);
 }
