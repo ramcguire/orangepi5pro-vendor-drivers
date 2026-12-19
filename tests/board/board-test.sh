@@ -18,6 +18,7 @@ rknn=${RKNN_DIR:-/usr/local/share/opi5-rknn}
 name=orangepi5pro-vendor-drivers
 check=/usr/lib/$name/check
 npu_power=/sys/bus/platform/devices/fdab0000.npu/power/runtime_status
+npu_clock=/sys/kernel/debug/clk/scmi_clk_npu/clk_rate
 
 failures=0 skips=0
 pass() { echo "PASS $*"; }
@@ -91,7 +92,7 @@ have_npu=
 if command -v "$classify" > /dev/null && [[ -f $rknn/mobilenet_v1.rknn ]]; then have_npu=1; fi
 
 npu() {
-	local mask pids=() ok=1
+	local mask pids=() ok=1 rate=0 now
 	[[ -n $have_npu ]] || { skip "NPU inference: no $classify or $rknn"; return; }
 	for mask in 0 1 2 4 3 7; do
 		if infer "npu-$mask" $mask 200; then
@@ -104,8 +105,14 @@ npu() {
 		infer "npu-client-$mask" $mask 500 &
 		pids+=($!)
 	done
+	# Its clock while busy: idle, it's parked at 200 MHz.
+	while kill -0 "${pids[0]}" 2> /dev/null; do
+		now=$(cat $npu_clock) && ((now <= rate)) || rate=$now
+		sleep 0.1
+	done
 	for mask in "${pids[@]}"; do wait "$mask" || ok=; done
 	if [[ -n $ok ]]; then pass "3 clients at once"; else fail "3 clients at once: see log/npu-client-*.log"; fi
+	if [[ $rate -eq 800000000 ]]; then pass "the NPU runs at 800 MHz"; else fail "the NPU runs at ${rate:-?} Hz, not 800 MHz"; fi
 	# Immich's ML image has 2.3.0, which has the driver allocate its buffers.
 	if [[ ! -f $rknn/2.3.0/librknnrt.so ]]; then
 		skip "inference with librknnrt 2.3.0: no $rknn/2.3.0/librknnrt.so"

@@ -338,24 +338,18 @@ int rknpu_devfreq_init(struct rknpu_device *rknpu_dev)
 	}
 
 	/*
-	 * opi5: the governor keeps the probe rate. Mainline's nodes probe at
-	 * 200 MHz, outside the table: start them at 800 MHz, as the vendor
-	 * node runs. The NPU is on here.
+	 * opi5: the governor keeps the rate set here. Mainline's nodes probe at
+	 * 200 MHz, which newer DTs have in their table too: start them at
+	 * 800 MHz, as the vendor node runs. The NPU is on here.
 	 */
-	opp = dev_pm_opp_find_freq_exact(dev, clk_get_rate(rknpu_dev->clk_npu),
-					 true);
-	if (IS_ERR(opp)) {
-		ret = dev_pm_opp_set_rate(dev, RKNPU_START_FREQ);
-		if (ret) {
-			LOG_DEV_ERROR(dev, "failed to set rknpu freq %lu: %d\n",
-				      RKNPU_START_FREQ, ret);
-			return ret;
-		}
-		rknpu_dev->rate_applied = true;
-		rknpu_dev->applied_freq = RKNPU_START_FREQ;
-	} else {
-		dev_pm_opp_put(opp);
+	ret = dev_pm_opp_set_rate(dev, RKNPU_START_FREQ);
+	if (ret) {
+		LOG_DEV_ERROR(dev, "failed to set rknpu freq %lu: %d\n",
+			      RKNPU_START_FREQ, ret);
+		return ret;
 	}
+	rknpu_dev->rate_applied = true;
+	rknpu_dev->applied_freq = RKNPU_START_FREQ;
 
 	rknpu_dev->current_freq = clk_get_rate(rknpu_dev->clk_npu);
 
