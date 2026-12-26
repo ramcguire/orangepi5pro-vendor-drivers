@@ -14,7 +14,7 @@ shellcheck = "0.12.0"
 
 [vars]
 # renovate: datasource=docker depName=ghcr.io/armbian/docker-armbian-build
-builder = "ghcr.io/armbian/docker-armbian-build:armbian-debian-trixie-latest@sha256:386f7335ebf09694ab961917370fdf81c105e2791f43235626eec044d56f99b5"
+builder = "ghcr.io/armbian/docker-armbian-build:armbian-debian-trixie-latest@sha256:e1ff77b7338a0665ee8ce55382e9db7abe9c0111f9b3991fdf4da2d3db13fb9d"
 # For dkms-check (arm64).
 # renovate: datasource=docker depName=debian
 debian = "debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"
